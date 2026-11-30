@@ -288,6 +288,7 @@ class ExpenseTable(Base):
         nullable=True,
         index=True,
     )
+    installment_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Embedding semántico para búsqueda cosine via pgvector
     # (Vector en PG, Text en otros)
@@ -341,6 +342,18 @@ class InstallmentPurchaseTable(Base):
     vectorizado: Mapped[bool] = mapped_column(Boolean, default=False)
 
     descripcion: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    categoria: Mapped[str] = mapped_column(
+        String(50), nullable=False, server_default="📦 Otros"
+    )
+    subcategoria: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    entorno: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="hogar"
+    )
+    notas: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ticket_image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_texto_crudo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr_confianza: Mapped[float | None] = mapped_column(Float, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, onupdate=datetime.now

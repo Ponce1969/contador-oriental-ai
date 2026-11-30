@@ -33,12 +33,23 @@ class MonthlySnapshotRepository:
 
     def upsert_mes_actual(self, anio: int, mes: int) -> int:
         """
-        Calcula y guarda (INSERT OR UPDATE) las métricas del mes indicado
-        directamente desde la tabla expenses.
+        Calcula y guarda (DELETE + INSERT) las métricas del mes indicado
+        directamente desde la tabla expenses, limpiando categorías vacías.
 
         Returns:
             Cantidad de categorías guardadas.
         """
+        delete_sql = text("""
+            DELETE FROM monthly_expense_snapshots
+            WHERE familia_id = :familia_id
+              AND anio = :anio
+              AND mes = :mes
+        """)
+        self.session.execute(
+            delete_sql,
+            {"familia_id": self.familia_id, "anio": anio, "mes": mes},
+        )
+
         sql = text("""
             INSERT INTO monthly_expense_snapshots
                 (familia_id, anio, mes, categoria, total_dinero,
@@ -56,12 +67,6 @@ class MonthlySnapshotRepository:
               AND EXTRACT(YEAR  FROM fecha) = :anio
               AND EXTRACT(MONTH FROM fecha) = :mes
             GROUP BY categoria
-            ON CONFLICT (familia_id, anio, mes, categoria)
-            DO UPDATE SET
-                total_dinero     = EXCLUDED.total_dinero,
-                cantidad_compras = EXCLUDED.cantidad_compras,
-                ticket_promedio  = EXCLUDED.ticket_promedio,
-                created_at       = CURRENT_TIMESTAMP
         """)
 
         result = self.session.execute(

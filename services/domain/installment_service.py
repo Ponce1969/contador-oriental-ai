@@ -5,27 +5,81 @@ Service para gestión de compras en cuotas
 from __future__ import annotations
 
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
-from result import Err, Result
+from result import Err, Ok, Result
 
+from models.categories import PaymentMethod
 from models.errors import DatabaseError, ValidationError
 from models.expense_model import Expense
-from models.installment_model import InstallmentPayment, InstallmentPurchase
+from models.installment_model import (
+    InstallmentPayment,
+    InstallmentPurchase,
+    add_months,
+)
 from repositories.expense_repository import ExpenseRepository
 from repositories.installment_repository import (
     InstallmentPaymentRepository,
     InstallmentPurchaseRepository,
 )
 
+_add_months = add_months
 
-def _add_months(source_date: date, months: int) -> date:
-    """Agregar meses a una fecha (aproximación de 30 días)"""
-    month = source_date.month + months - 1
-    year = source_date.year + month // 12
-    month = month % 12 + 1
-    day = min(source_date.day, 28)  # Evitar fechas inválidas como 31 de febrero
-    return date(year, month, day)
+
+def calcular_montos_cuotas(
+    monto_total: Decimal,
+    numero_cuotas: int,
+    currency: str = "UYU",
+    monto_por_cuota: Decimal | None = None,
+) -> tuple[Decimal, Decimal, list[Decimal]]:
+    """
+    Calcula (monto_total_final, monto_cuota_base, lista_montos_por_cuota).
+    Garantiza que la suma de las cuotas coincida exactamente con monto_total_final.
+    """
+    total = (
+        monto_total if isinstance(monto_total, Decimal) else Decimal(str(monto_total))
+    )
+
+    if monto_por_cuota is not None and monto_por_cuota > 0:
+        raw_cuota = Decimal(str(monto_por_cuota))
+        quantum = (
+            Decimal("0.01")
+            if (currency.upper() == "USD" or raw_cuota % 1 != 0)
+            else Decimal("1")
+        )
+        cuota_base = raw_cuota.quantize(quantum, rounding=ROUND_HALF_UP)
+        total_final = cuota_base * numero_cuotas
+        return total_final, cuota_base, [cuota_base] * numero_cuotas
+
+    if numero_cuotas == 1:
+        return total, total, [total]
+
+    quantum = (
+        Decimal("0.01")
+        if (currency.upper() == "USD" or total % 1 != 0)
+        else Decimal("1")
+    )
+    cuota_base = (total / numero_cuotas).quantize(quantum, rounding=ROUND_DOWN)
+    if cuota_base <= Decimal("0"):
+        cuota_base = (total / numero_cuotas).quantize(
+            Decimal("0.01"), rounding=ROUND_DOWN
+        )
+
+    ultima = total - (cuota_base * (numero_cuotas - 1))
+    montos = [cuota_base] * (numero_cuotas - 1) + [ultima]
+    return total, cuota_base, montos
+
+
+def _format_cuota_descripcion(
+    base_desc: str, numero_cuota: int, total_cuotas: int
+) -> str:
+    """Construye descripción de cuota respetando el límite de 200 caracteres."""
+    suffix = f" (Cuota {numero_cuota}/{total_cuotas})"
+    cleaned = (base_desc or "").strip() or "Compra en cuotas"
+    max_len = 200 - len(suffix)
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip()
+    return f"{cleaned}{suffix}"
 
 
 class InstallmentService:
@@ -41,6 +95,103 @@ class InstallmentService:
         self._payment_repo = payment_repo
         self._expense_repo = expense_repo
 
+    def create_installment_with_expenses(
+        self,
+        expense: Expense,
+        nombre_tarjeta: str,
+        numero_cuotas: int,
+        mes_inicio_pago: date | None = None,
+        monto_por_cuota: Decimal | None = None,
+        ref_date: date | None = None,
+    ) -> Result[
+        tuple[InstallmentPurchase, list[Expense]], ValidationError | DatabaseError
+    ]:
+        """Crear un plan de cuotas y sus N gastos mensuales asociados."""
+        if numero_cuotas < 1 or numero_cuotas > 48:
+            return Err(ValidationError("Las cuotas deben ser entre 1 y 48"))
+
+        if expense.monto <= 0:
+            return Err(ValidationError("El monto debe ser mayor a 0"))
+
+        tarjeta = (nombre_tarjeta or "").strip()
+        if not tarjeta:
+            return Err(ValidationError("El nombre de la tarjeta es obligatorio"))
+
+        monto_total_final, cuota_base, montos = calcular_montos_cuotas(
+            monto_total=expense.monto,
+            numero_cuotas=numero_cuotas,
+            currency=expense.currency,
+            monto_por_cuota=monto_por_cuota,
+        )
+
+        if mes_inicio_pago is None:
+            start_month = add_months(expense.fecha, 1).replace(day=1)
+        else:
+            start_month = mes_inicio_pago
+
+        due_dates = [add_months(start_month, i) for i in range(numero_cuotas)]
+        fecha_ultima = due_dates[-1]
+        today = ref_date or date.today()
+        paid_count = sum(1 for d in due_dates if d <= today)
+        is_completed = paid_count >= numero_cuotas
+
+        purchase = InstallmentPurchase(
+            expense_id=None,
+            familia_id=int(getattr(expense, "familia_id", 0) or 0),
+            nombre_tarjeta=tarjeta,
+            monto_total=monto_total_final,
+            currency=expense.currency,
+            numero_cuotas=numero_cuotas,
+            cuotas_pagadas=paid_count,
+            monto_por_cuota=cuota_base,
+            fecha_compra=expense.fecha,
+            mes_inicio_pago=start_month,
+            fecha_ultima_cuota=fecha_ultima,
+            activo=not is_completed,
+            completado=is_completed,
+            vectorizado=False,
+            descripcion=expense.descripcion,
+            categoria=expense.categoria,
+            subcategoria=expense.subcategoria,
+            entorno=expense.entorno,
+            notas=expense.notas,
+        )
+
+        purchase_res = self._purchase_repo.add(purchase)
+        if isinstance(purchase_res, Err):
+            return purchase_res
+
+        saved_purchase = purchase_res.ok()
+        created_expenses: list[Expense] = []
+
+        if self._expense_repo is not None:
+            for idx, due_date in enumerate(due_dates):
+                slot = idx + 1
+                cuota_expense = Expense(
+                    monto=montos[idx],
+                    currency=saved_purchase.currency,
+                    fecha=due_date,
+                    descripcion=_format_cuota_descripcion(
+                        saved_purchase.descripcion, slot, numero_cuotas
+                    ),
+                    categoria=saved_purchase.categoria,
+                    subcategoria=saved_purchase.subcategoria,
+                    entorno=saved_purchase.entorno,
+                    metodo_pago=PaymentMethod.TARJETA_CREDITO,
+                    es_recurrente=False,
+                    frecuencia=None,
+                    notas=saved_purchase.notas,
+                    installment_purchase_id=saved_purchase.id,
+                    installment_number=slot,
+                    pendiente=(due_date > today),
+                )
+                exp_res = self._expense_repo.add(cuota_expense)
+                if isinstance(exp_res, Err):
+                    return exp_res
+                created_expenses.append(exp_res.ok())
+
+        return Ok((saved_purchase, created_expenses))
+
     def create_installment(
         self,
         expense: Expense,
@@ -49,77 +200,43 @@ class InstallmentService:
         mes_inicio_pago: date | None = None,
         monto_por_cuota: Decimal | None = None,
     ) -> Result[InstallmentPurchase, ValidationError | DatabaseError]:
-        """Crear una compra en cuotas a partir de un gasto"""
-
-        # Validaciones
-        if numero_cuotas < 1 or numero_cuotas > 48:
-            return Err(ValidationError("Las cuotas deben ser entre 1 y 48"))
-
-        if expense.monto <= 0:
-            return Err(ValidationError("El monto debe ser mayor a 0"))
-
-        # Convertir a Decimal para precisión exacta
-        monto_total = (
-            expense.monto
-            if isinstance(expense.monto, Decimal)
-            else Decimal(str(expense.monto))
-        )
-
-        # Calcular monto por cuota con redondeo contable (ROUND_HALF_UP)
-        if monto_por_cuota is not None and monto_por_cuota > 0:
-            monto_cuota = Decimal(str(monto_por_cuota)).quantize(
-                Decimal("1"), rounding=ROUND_HALF_UP
-            )
-            monto_total = monto_cuota * numero_cuotas
-        else:
-            # Usar ROUND_DOWN para las primeras N-1 cuotas
-            # La última se ajusta con el residuo
-            from decimal import ROUND_DOWN
-
-            monto_cuota = (monto_total / numero_cuotas).quantize(
-                Decimal("1"), rounding=ROUND_DOWN
-            )
-            monto_total = monto_cuota * numero_cuotas
-
-        # Actualizar el gasto con el total real si cambió
-        if monto_total != expense.monto and self._expense_repo and expense.id:
-            expense.monto = monto_total
-            self._expense_repo.update(expense)
-
-        # Si no se especifica mes_inicio, usar el mes siguiente
-        if mes_inicio_pago is None:
-            mes_inicio_pago = _add_months(expense.fecha, 1)
-            mes_inicio_pago = mes_inicio_pago.replace(day=1)
-
-        # Calcular fecha de última cuota
-        fecha_ultima = _add_months(mes_inicio_pago, numero_cuotas - 1)
-
-        purchase = InstallmentPurchase(
-            expense_id=expense.id,
-            familia_id=int(getattr(expense, "familia_id", 0) or 0),
+        """Crear una compra en cuotas (compatibilidad con llamadores existentes)."""
+        res = self.create_installment_with_expenses(
+            expense=expense,
             nombre_tarjeta=nombre_tarjeta,
-            monto_total=monto_total,
-            currency=expense.currency,
             numero_cuotas=numero_cuotas,
-            cuotas_pagadas=0,
-            monto_por_cuota=monto_cuota,
-            fecha_compra=expense.fecha,
             mes_inicio_pago=mes_inicio_pago,
-            fecha_ultima_cuota=fecha_ultima,
-            activo=True,
-            completado=False,
-            vectorizado=False,
-            descripcion=expense.descripcion,
+            monto_por_cuota=monto_por_cuota,
         )
+        if isinstance(res, Err):
+            return res
+        purchase, _ = res.ok()
+        return Ok(purchase)
 
-        return self._purchase_repo.add(purchase)
+    def delete_installment_plan(
+        self, purchase_id: int
+    ) -> Result[list[tuple[int, int]], DatabaseError]:
+        """Eliminar un plan de cuotas y todos sus gastos mensuales asociados."""
+        existing = self._purchase_repo.get_by_id(purchase_id)
+        if isinstance(existing, Err):
+            return existing
+
+        affected_months: list[tuple[int, int]] = []
+        if self._expense_repo is not None:
+            affected_months = self._expense_repo.delete_by_installment_purchase(
+                purchase_id
+            )
+
+        del_res = self._purchase_repo.delete(purchase_id)
+        if isinstance(del_res, Err):
+            return del_res
+
+        return Ok(affected_months)
 
     def pagar_cuota(
         self, purchase_id: int, fecha_pago: date | None = None
     ) -> Result[InstallmentPayment, ValidationError | DatabaseError]:
-        """Registrar el pago de una cuota"""
-
-        # Obtener la compra en cuotas
+        """Registrar el pago de una cuota (compatibilidad con flujos legacy/tests)."""
         purchase_result = self._purchase_repo.get_by_id(purchase_id)
         if isinstance(purchase_result, Err):
             return purchase_result
@@ -129,22 +246,12 @@ class InstallmentService:
         if purchase.completado:
             return Err(ValidationError("Esta compra ya está completamente pagada"))
 
-        # Calcular número de cuota actual
         numero_cuota = purchase.cuotas_pagadas + 1
-        es_ultima = numero_cuota == purchase.numero_cuotas
-
-        # Ajuste de residuo en la última cuota (contabilidad uruguaya)
-        if es_ultima:
-            monto_pagado = purchase.monto_total - (
-                purchase.monto_por_cuota * (purchase.numero_cuotas - 1)
-            )
-        else:
-            monto_pagado = purchase.monto_por_cuota
+        monto_pagado = purchase.monto_cuota(numero_cuota)
 
         if fecha_pago is None:
             fecha_pago = date.today()
 
-        # Registrar el pago
         payment = InstallmentPayment(
             installment_purchase_id=purchase_id,
             familia_id=purchase.familia_id,
@@ -157,7 +264,6 @@ class InstallmentService:
         if isinstance(payment_result, Err):
             return payment_result
 
-        # Actualizar contador de cuotas
         purchase.cuotas_pagadas = numero_cuota
         if purchase.cuotas_pagadas >= purchase.numero_cuotas:
             purchase.completado = True
@@ -168,9 +274,13 @@ class InstallmentService:
         return payment_result
 
     def get_pending(self) -> list[InstallmentPurchase]:
-        """Obtener compras con cuotas pendientes"""
+        """Obtener compras con cuotas pendientes."""
         return list(self._purchase_repo.get_pending())
 
+    def get_all(self) -> list[InstallmentPurchase]:
+        """Obtener todas las compras en cuotas de la familia."""
+        return list(self._purchase_repo.get_all())
+
     def get_payment_history(self, purchase_id: int) -> list[InstallmentPayment]:
-        """Obtener historial de pagos de una compra"""
+        """Obtener historial de pagos de una compra."""
         return list(self._payment_repo.get_by_purchase(purchase_id))

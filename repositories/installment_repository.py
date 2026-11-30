@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from sqlalchemy.orm import Session
 
 from database.tables import InstallmentPaymentTable, InstallmentPurchaseTable
+from models.categories import ExpenseCategory
 from models.installment_model import InstallmentPayment, InstallmentPurchase
 from repositories.base_table_repository import BaseTableRepository
 
@@ -39,6 +40,15 @@ class InstallmentPurchaseRepository(
             completado=table_row.completado,
             vectorizado=table_row.vectorizado,
             descripcion=table_row.descripcion or "",
+            categoria=ExpenseCategory(
+                getattr(table_row, "categoria", None) or ExpenseCategory.OTROS.value
+            ),
+            subcategoria=getattr(table_row, "subcategoria", None),
+            entorno=getattr(table_row, "entorno", None) or "hogar",
+            notas=getattr(table_row, "notas", None),
+            ticket_image_path=getattr(table_row, "ticket_image_path", None),
+            ocr_texto_crudo=getattr(table_row, "ocr_texto_crudo", None),
+            ocr_confianza=getattr(table_row, "ocr_confianza", None),
             created_at=table_row.created_at,
             updated_at=table_row.updated_at,
         )
@@ -60,6 +70,13 @@ class InstallmentPurchaseRepository(
             completado=entity.completado,
             vectorizado=entity.vectorizado,
             descripcion=entity.descripcion,
+            categoria=entity.categoria.value,
+            subcategoria=entity.subcategoria,
+            entorno=entity.entorno,
+            notas=entity.notas,
+            ticket_image_path=entity.ticket_image_path,
+            ocr_texto_crudo=entity.ocr_texto_crudo,
+            ocr_confianza=entity.ocr_confianza,
         )
 
     def _update_specific_fields(
@@ -70,20 +87,23 @@ class InstallmentPurchaseRepository(
         table_row.activo = entity.activo
         table_row.completado = entity.completado
         table_row.vectorizado = entity.vectorizado
+        table_row.categoria = entity.categoria.value
+        table_row.subcategoria = entity.subcategoria
+        table_row.entorno = entity.entorno
+        table_row.notas = entity.notas
 
     def get_pending(self) -> Sequence[InstallmentPurchase]:
-        """Obtener compras con cuotas pendientes (activas, no completadas)"""
+        """Obtener compras con cuotas pendientes según fecha de vencimiento."""
+        query = self.session.query(self.table_model).filter(
+            self.table_model.activo.is_(True),
+            self.table_model.completado.is_(False),
+        )
+        query = self._filter_by_family(query)
+        rows = query.all()
         return [
-            self._to_domain(row)
-            for row in (
-                self.session.query(self.table_model)
-                .filter(
-                    self.table_model.familia_id == self.familia_id,
-                    self.table_model.activo.is_(True),
-                    self.table_model.completado.is_(False),
-                )
-                .all()
-            )
+            plan
+            for plan in (self._to_domain(row) for row in rows)
+            if not plan.esta_completado()
         ]
 
     def get_by_card(self, nombre_tarjeta: str) -> Sequence[InstallmentPurchase]:

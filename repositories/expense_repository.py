@@ -38,6 +38,9 @@ class ExpenseRepository(BaseTableRepository[Expense, ExpenseTable]):
         table_row.frecuencia = entity.frecuencia.value if entity.frecuencia else None
         table_row.currency = entity.currency
         table_row.entorno = entity.entorno
+        table_row.pendiente = entity.pendiente
+        table_row.installment_purchase_id = entity.installment_purchase_id
+        table_row.installment_number = entity.installment_number
 
     def get_by_category(
         self, categoria: str, entorno: str | None = None
@@ -67,6 +70,33 @@ class ExpenseRepository(BaseTableRepository[Expense, ExpenseTable]):
         query = self._filter_by_family(query)
         rows = query.all()
         return [to_domain(row) for row in rows]
+
+    def get_by_installment_purchase(self, purchase_id: int) -> list[Expense]:
+        """Obtener todas las cuotas asociadas a un plan en orden de vencimiento."""
+        query = self.session.query(ExpenseTable).filter(
+            ExpenseTable.installment_purchase_id == purchase_id
+        )
+        query = self._filter_by_family(query)
+        rows = query.order_by(
+            ExpenseTable.installment_number.asc(),
+            ExpenseTable.fecha.asc(),
+            ExpenseTable.id.asc(),
+        ).all()
+        return [to_domain(row) for row in rows]
+
+    def delete_by_installment_purchase(self, purchase_id: int) -> list[tuple[int, int]]:
+        """Eliminar todas las cuotas de un plan y retornar (año, mes) afectados."""
+        query = self.session.query(ExpenseTable).filter(
+            ExpenseTable.installment_purchase_id == purchase_id
+        )
+        query = self._filter_by_family(query)
+        rows = query.all()
+        affected: set[tuple[int, int]] = set()
+        for row in rows:
+            affected.add((row.fecha.year, row.fecha.month))
+            self.session.delete(row)
+        self.session.flush()
+        return sorted(affected)
 
     def guardar_embedding(self, expense_id: int, embedding: list[float]) -> None:
         """Persistir el embedding vectorial en el registro del gasto."""

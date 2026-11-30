@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import flet as ft
 
@@ -103,12 +104,6 @@ class DashboardView:
         year = self.month_selector.year
         month = self.month_selector.month
         month_name = self._get_month_name(month)
-
-        # Generar gastos programados de cuotas (si no se hizo ya)
-        try:
-            self.installment_controller.generar_gastos_programados(year, month)
-        except Exception:
-            pass  # No bloquear dashboard por error de cuotas
 
         campo_enabled = SessionManager.is_campo_enabled(self.page)
 
@@ -301,7 +296,7 @@ class DashboardView:
                     spacing=16,
                     run_spacing=16,
                 ),
-                self._build_cuotas_card(),
+                self._build_cuotas_card(year, month),
                 self._build_benefits_card(),
                 # Tarjetas de Ingresos y Gastos — ResponsiveRow
                 ft.ResponsiveRow(
@@ -692,26 +687,24 @@ class DashboardView:
             border=ft.Border.all(1, ft.Colors.INDIGO_200),
         )
 
-    def _build_cuotas_card(self) -> ft.Container:
-        """Card de awareness: cuotas pendientes del mes."""
+    def _build_cuotas_card(self, year: int, month: int) -> ft.Container:
+        """Card informativo de cuotas del período (ya incluidas en Gastos)."""
+        resumen: dict[str, Any]
         try:
-            planes = self.installment_controller.obtener_cuotas_pendientes()
+            resumen = self.installment_controller.obtener_resumen_mes(year, month)
         except Exception:
-            planes = []
+            resumen = {"totales_por_moneda": {}, "cantidad": 0, "items": []}
 
-        if not planes:
-            return ft.Container()  # Sin cuotas pendientes, no mostrar
+        cantidad = int(resumen.get("cantidad", 0))
+        if cantidad == 0:
+            return ft.Container()  # Sin cuotas en el período
 
-        total_mes: dict[str, Decimal] = {}
-        for p in planes:
-            total_mes[p.currency] = (
-                total_mes.get(p.currency, Decimal("0")) + p.monto_por_cuota
-            )
-
+        total_mes: dict[str, Decimal] = resumen.get("totales_por_moneda", {})
         partes_cuotas = [
             format_pesos(total_mes[ccy], currency=ccy)
             for ccy in sorted(total_mes.keys())
         ]
+        month_name = self._get_month_name(month)
 
         return ft.Container(
             content=ft.Row(
@@ -722,18 +715,19 @@ class DashboardView:
                         size=22,
                     ),
                     ft.Text(
-                        f"Cuotas del mes: {' / '.join(partes_cuotas)}",
+                        f"Cuotas de {month_name} {year}: {' / '.join(partes_cuotas)}",
                         size=14,
                         weight=ft.FontWeight.BOLD,
                         color=ft.Colors.BLUE_700,
                     ),
                     ft.Text(
-                        f"({len(planes)} compras pendientes)",
+                        f"({cantidad} cuotas · incluidas en Gastos)",
                         size=12,
-                        color=ft.Colors.GREY_500,
+                        color=ft.Colors.GREY_600,
                     ),
                 ],
                 spacing=8,
+                wrap=True,
             ),
             padding=12,
             bgcolor=ft.Colors.BLUE_50,

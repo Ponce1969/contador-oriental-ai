@@ -604,7 +604,13 @@ class ExpensesView:
 
                 total = Decimal(self.monto_input.value)
                 cuotas = int(self.cuotas_dropdown.value)
-                monto_cuota = (total / cuotas).quantize(Decimal("1"), rounding=_RD)
+                ccy = self.currency_dropdown.value or "UYU"
+                quantum = (
+                    Decimal("0.01")
+                    if (ccy == "USD" or total % 1 != 0)
+                    else Decimal("1")
+                )
+                monto_cuota = (total / cuotas).quantize(quantum, rounding=_RD)
                 self.monto_cuota_input.value = str(monto_cuota)
                 self._actualizar_total_financiado()
             except Exception:
@@ -617,8 +623,9 @@ class ExpensesView:
                 cuota = Decimal(self.monto_cuota_input.value)
                 cuotas = int(self.cuotas_dropdown.value)
                 total_financiado = cuota * cuotas
+                ccy = self.currency_dropdown.value or "UYU"
                 self._total_financiado_label.value = (
-                    f"Total financiado: {format_pesos(total_financiado)}"
+                    f"Total financiado: {format_pesos(total_financiado, currency=ccy)}"
                 )
             except Exception:
                 pass
@@ -633,18 +640,26 @@ class ExpensesView:
             cuotas = (
                 int(self.cuotas_dropdown.value) if self.cuotas_dropdown.value else 1
             )
+            ccy = self.currency_dropdown.value or "UYU"
+            if self.auto_calculo_switch.value:
+                self._total_financiado_label.value = (
+                    f"Total: {format_pesos(contado, currency=ccy)} "
+                    f"({cuotas} cuotas, sin interés)"
+                )
+                self._total_financiado_label.color = ft.Colors.GREEN_600
+                return
             monto_cuota = Decimal(self.monto_cuota_input.value)
             financiado = monto_cuota * cuotas
             if financiado != contado:
                 interes = financiado - contado
                 self._total_financiado_label.value = (
-                    f"Total financiado: {format_pesos(financiado)} "
-                    f"(+{format_pesos(interes)} de interés)"
+                    f"Total financiado: {format_pesos(financiado, currency=ccy)} "
+                    f"(+{format_pesos(interes, currency=ccy)} de interés)"
                 )
                 self._total_financiado_label.color = ft.Colors.RED_600
             else:
                 self._total_financiado_label.value = (
-                    f"Total: {format_pesos(contado)} (sin interés)"
+                    f"Total: {format_pesos(contado, currency=ccy)} (sin interés)"
                 )
                 self._total_financiado_label.color = ft.Colors.GREEN_600
         except Exception:
@@ -721,7 +736,81 @@ class ExpensesView:
                 entorno=self.entorno,
             )
 
-            # Decidir si crear o actualizar
+            # Decidir si es compra en cuotas, actualización o gasto único
+            is_installment_create = (
+                not self.editing_expense_id
+                and selected_metodo == PaymentMethod.TARJETA_CREDITO
+                and bool(self.cuotas_dropdown.value)
+            )
+
+            if is_installment_create:
+                if not (self.tarjeta_input.value or "").strip():
+                    self._show_error(
+                        AppError(
+                            message=(
+                                "Ingresá el nombre de la tarjeta para registrar "
+                                "las cuotas"
+                            )
+                        )
+                    )
+                    return
+
+                mes_inicio = None
+                if self.mes_inicio_dropdown.value:
+                    mes_inicio = date.fromisoformat(self.mes_inicio_dropdown.value)
+
+                monto_cuota = None
+                if (
+                    not self.auto_calculo_switch.value
+                    and self.monto_cuota_input.value
+                    and self.monto_cuota_input.value != ""
+                ):
+                    try:
+                        monto_cuota = Decimal(self.monto_cuota_input.value)
+                    except (ValueError, InvalidOperation):
+                        pass
+
+                share_household = bool(
+                    self.share_household_switch.visible
+                    and self.share_household_switch.value
+                )
+                installment_result = self.installment_controller.crear_compra_cuotas(
+                    expense=expense,
+                    nombre_tarjeta=self.tarjeta_input.value or "",
+                    numero_cuotas=int(self.cuotas_dropdown.value or "1"),
+                    mes_inicio_pago=mes_inicio,
+                    monto_por_cuota=monto_cuota,
+                    share_with_household=share_household,
+                )
+                match installment_result:
+                    case Ok(installment):
+                        target_date = (
+                            installment.mes_inicio_pago or installment.fecha_compra
+                        )
+                        if (
+                            target_date.year != self.month_selector.year
+                            or target_date.month != self.month_selector.month
+                        ):
+                            self.month_selector.set_period(
+                                target_date.year, target_date.month, notify=False
+                            )
+                        cuota_fmt = format_pesos(
+                            installment.monto_por_cuota,
+                            currency=installment.currency,
+                        )
+                        mensaje_exito = (
+                            f"Compra en {installment.numero_cuotas} cuotas "
+                            f"de {cuota_fmt} con {installment.nombre_tarjeta} "
+                            f"registrada en sus meses correspondientes"
+                        )
+                        self._clear_inputs()
+                        self._render_expenses()
+                        self._render_summary()
+                        self._show_success(mensaje_exito)
+                    case Err(error):
+                        self._show_error(error)
+                return
+
             if self.editing_expense_id:
                 result = self.controller.update_expense(expense)
                 mensaje_exito = "Gasto actualizado correctamente"
@@ -759,48 +848,6 @@ class ExpensesView:
                                 )
                             )
                             self.page.update()
-
-                    # Si es tarjeta de crédito, crear compra en cuotas
-                    if (
-                        selected_metodo == PaymentMethod.TARJETA_CREDITO
-                        and self.tarjeta_input.value
-                        and self.cuotas_dropdown.value
-                    ):
-                        mes_inicio = None
-                        if self.mes_inicio_dropdown.value:
-                            mes_inicio = date.fromisoformat(
-                                self.mes_inicio_dropdown.value
-                            )
-                        # Monto por cuota personalizado (con recargo)
-                        monto_cuota = None
-                        if (
-                            self.monto_cuota_input.value
-                            and self.monto_cuota_input.value != ""
-                        ):
-                            try:
-                                monto_cuota = Decimal(self.monto_cuota_input.value)
-                            except (ValueError, InvalidOperation):
-                                pass
-                        installment_result = (
-                            self.installment_controller.crear_compra_cuotas(
-                                expense=expense_ok,
-                                nombre_tarjeta=self.tarjeta_input.value,
-                                numero_cuotas=int(self.cuotas_dropdown.value),
-                                mes_inicio_pago=mes_inicio,
-                                monto_por_cuota=monto_cuota,
-                            )
-                        )
-                        if isinstance(installment_result, Ok):
-                            installment = installment_result.ok()
-                            cuota_fmt = format_pesos(
-                                installment.monto_por_cuota,
-                                currency=installment.currency,
-                            )
-                            mensaje_exito += (
-                                f" (en {installment.numero_cuotas} cuotas "
-                                f"de {cuota_fmt} "
-                                f"con {installment.nombre_tarjeta})"
-                            )
 
                     self._clear_inputs()
                     self._render_expenses()
@@ -882,6 +929,37 @@ class ExpensesView:
                                             ),
                                             size=12,
                                             color=ft.Colors.GREY_700,
+                                        ),
+                                        *(
+                                            [
+                                                ft.Container(
+                                                    content=ft.Text(
+                                                        value=(
+                                                            "⏳ Pendiente (futura)"
+                                                            if expense.esta_pendiente
+                                                            else "✅ Pagada"
+                                                        ),
+                                                        size=10,
+                                                        weight=ft.FontWeight.W_600,
+                                                        color=(
+                                                            ft.Colors.AMBER_900
+                                                            if expense.esta_pendiente
+                                                            else ft.Colors.GREEN_800
+                                                        ),
+                                                    ),
+                                                    bgcolor=(
+                                                        ft.Colors.AMBER_50
+                                                        if expense.esta_pendiente
+                                                        else ft.Colors.GREEN_50
+                                                    ),
+                                                    padding=ft.Padding.symmetric(
+                                                        horizontal=6, vertical=2
+                                                    ),
+                                                    border_radius=6,
+                                                )
+                                            ]
+                                            if expense.es_cuota
+                                            else []
                                         ),
                                     ],
                                     col={"xs": 7, "sm": 4},
@@ -1069,9 +1147,53 @@ class ExpensesView:
         self.page.update()
 
     def _on_delete_expense(self, expense: Expense) -> None:
-        """Eliminar un gasto"""
+        """Eliminar un gasto (o el plan completo si pertenece a cuotas)."""
         if expense.id is None:
             self._show_error(ValidationError("El gasto no tiene ID válido"))
+            return
+
+        if expense.installment_purchase_id is not None:
+            purchase_id = expense.installment_purchase_id
+
+            def _cerrar(_):
+                dialog.open = False
+                self.page.update()
+
+            def _confirmar_plan(_):
+                dialog.open = False
+                self.page.update()
+                res = self.installment_controller.eliminar_plan(purchase_id)
+                match res:
+                    case Ok(_):
+                        self._render_expenses(update=False)
+                        self._render_summary(update=True)
+                        self._show_success(
+                            "Plan de cuotas y todas sus cuotas eliminados"
+                        )
+                    case Err(error):
+                        self._show_error(error)
+
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Eliminar compra en cuotas"),
+                content=ft.Text(
+                    f"'{expense.descripcion}' forma parte de un plan de cuotas.\n"
+                    "¿Querés eliminar el plan completo y todas sus cuotas mensuales?"
+                ),
+                actions=[
+                    ft.TextButton("Cancelar", on_click=_cerrar),
+                    ft.ElevatedButton(
+                        "Eliminar plan completo",
+                        bgcolor="#EF4444",
+                        color=ft.Colors.WHITE,
+                        on_click=_confirmar_plan,
+                    ),
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+            self.page.overlay.append(dialog)
+            dialog.open = True
+            self.page.update()
             return
 
         result = self.controller.delete_expense(expense.id)
@@ -1094,6 +1216,14 @@ class ExpensesView:
         self.subcategoria_dropdown.value = None
         self.subcategoria_dropdown.options = []
         self.metodo_pago_dropdown.value = PaymentMethod.EFECTIVO.value
+        self.tarjeta_input.value = ""
+        self.cuotas_dropdown.value = None
+        self.monto_cuota_input.value = ""
+        self.monto_cuota_input.read_only = True
+        self.auto_calculo_switch.value = True
+        self.mes_inicio_dropdown.value = None
+        self._total_financiado_label.value = ""
+        self._cuotas_container.visible = False
         self.share_household_switch.value = False
         self.currency_dropdown.value = "USD" if self.entorno == "campo" else "UYU"
 

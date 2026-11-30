@@ -9,6 +9,17 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
 
+from models.categories import ExpenseCategory
+
+
+def add_months(source_date: date, months: int) -> date:
+    """Agregar meses a una fecha manteniendo un día válido (máx 28)."""
+    month = source_date.month + months - 1
+    year = source_date.year + month // 12
+    month = month % 12 + 1
+    day = min(source_date.day, 28)
+    return date(year, month, day)
+
 
 class InstallmentPurchase(BaseModel):
     """Compra en cuotas con tarjeta de crédito"""
@@ -46,6 +57,13 @@ class InstallmentPurchase(BaseModel):
 
     # Metadatos
     descripcion: str = Field(max_length=200)
+    categoria: ExpenseCategory = Field(default=ExpenseCategory.OTROS)
+    subcategoria: str | None = None
+    entorno: str = Field(default="hogar")
+    notas: str | None = None
+    ticket_image_path: str | None = None
+    ocr_texto_crudo: str | None = None
+    ocr_confianza: float | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -57,32 +75,65 @@ class InstallmentPurchase(BaseModel):
             raise ValueError(f"Moneda no soportada: {value}")
         return value
 
+    def base_mes_inicio(self) -> date:
+        """Retorna el mes base de inicio de pago."""
+        if self.mes_inicio_pago is not None:
+            return self.mes_inicio_pago
+        return add_months(self.fecha_compra, 1).replace(day=1)
+
+    def fecha_cuota(self, numero_cuota: int) -> date:
+        """Fecha de vencimiento para la cuota N (1-indexed)."""
+        if numero_cuota < 1 or numero_cuota > self.numero_cuotas:
+            raise ValueError(f"Número de cuota fuera de rango: {numero_cuota}")
+        return add_months(self.base_mes_inicio(), numero_cuota - 1)
+
+    def monto_cuota(self, numero_cuota: int) -> Decimal:
+        """Monto exacto de la cuota N (la última absorbe residuo de redondeo)."""
+        if numero_cuota < 1 or numero_cuota > self.numero_cuotas:
+            raise ValueError(f"Número de cuota fuera de rango: {numero_cuota}")
+        if numero_cuota == self.numero_cuotas:
+            residuo = self.monto_total - (
+                self.monto_por_cuota * (self.numero_cuotas - 1)
+            )
+            if residuo > Decimal("0"):
+                return residuo
+        return self.monto_por_cuota
+
+    def cuotas_pagadas_a_fecha(self, ref_date: date | None = None) -> int:
+        """Cuenta cuántas cuotas vencieron en o antes de ref_date."""
+        hoy = ref_date or date.today()
+        return sum(
+            1 for n in range(1, self.numero_cuotas + 1) if self.fecha_cuota(n) <= hoy
+        )
+
+    def esta_completado(self, ref_date: date | None = None) -> bool:
+        """Indica si todas las cuotas del plan ya vencieron a la fecha."""
+        return self.cuotas_pagadas_a_fecha(ref_date) >= self.numero_cuotas
+
+    def cuota_en_mes(self, year: int, month: int) -> tuple[int, Decimal, date] | None:
+        """Retorna (numero_cuota, monto, fecha_vencimiento) si hay cuota en ese mes."""
+        for n in range(1, self.numero_cuotas + 1):
+            due = self.fecha_cuota(n)
+            if due.year == year and due.month == month:
+                return n, self.monto_cuota(n), due
+        return None
+
     @property
     def cuotas_restantes(self) -> int:
-        return self.numero_cuotas - self.cuotas_pagadas_calculada
+        return max(0, self.numero_cuotas - self.cuotas_pagadas_calculada)
 
     @property
     def cuotas_pagadas_calculada(self) -> int:
-        """
-        Calcula las cuotas pagadas automáticamente según la fecha actual.
-        Para tarjetas de crédito que se debitan automáticamente del banco.
-
-        Si estamos EN el mes de inicio de pago, la primera cuota ya está
-        en curso (se debita del resumen), así que cuenta como 1.
-        """
-        if self.mes_inicio_pago is None:
-            return 0
-        today = date.today()
-        meses_desde_inicio = (today.year - self.mes_inicio_pago.year) * 12 + (
-            today.month - self.mes_inicio_pago.month
-        )
-        if meses_desde_inicio < 0:
-            return 0
-        return min(meses_desde_inicio + 1, self.numero_cuotas)
+        """Cuotas pagadas automáticamente según fecha de vencimiento <= hoy."""
+        return self.cuotas_pagadas_a_fecha()
 
     @property
     def monto_restante(self) -> Decimal:
-        return self.monto_total - (self.monto_por_cuota * self.cuotas_pagadas)
+        pagadas = self.cuotas_pagadas_calculada
+        return sum(
+            (self.monto_cuota(n) for n in range(pagadas + 1, self.numero_cuotas + 1)),
+            Decimal("0"),
+        )
 
 
 class InstallmentPayment(BaseModel):

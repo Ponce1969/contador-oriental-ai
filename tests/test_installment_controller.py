@@ -1,5 +1,5 @@
 """
-Tests para InstallmentController — foco en herencia de moneda.
+Tests para InstallmentController — foco en herencia de moneda y pre-generación Opción B.
 """
 
 from __future__ import annotations
@@ -29,13 +29,9 @@ class TestInstallmentControllerCurrency:
         """Controller de gastos con familia_id=1."""
         return ExpenseController(session=db_session, familia_id=1)
 
-    def _create_expense(
-        self,
-        expense_controller: ExpenseController,
-        currency: str,
-    ) -> Expense:
-        """Helper: crear un gasto de prueba en la moneda indicada."""
-        expense = Expense(
+    def _build_expense(self, currency: str) -> Expense:
+        """Helper: construir un gasto de prueba en la moneda indicada."""
+        return Expense(
             monto=Decimal("12000"),
             currency=currency,
             fecha=date(2026, 5, 15),
@@ -43,17 +39,14 @@ class TestInstallmentControllerCurrency:
             categoria=ExpenseCategory.ALMACEN,
             metodo_pago=PaymentMethod.TARJETA_CREDITO,
         )
-        result = expense_controller.add_expense(expense)
-        assert isinstance(result, Ok)
-        return result.ok()
 
-    def test_generar_gastos_programados_usd_inherits_currency(
+    def test_crear_compra_cuotas_usd_inherits_currency_and_generates_all_slots(
         self,
         controller: InstallmentController,
         expense_controller: ExpenseController,
     ):
-        """Una compra USD genera gastos USD."""
-        expense = self._create_expense(expense_controller, "USD")
+        """Una compra USD pre-genera sus cuotas en USD sin gasto padre."""
+        expense = self._build_expense("USD")
 
         result = controller.crear_compra_cuotas(
             expense=expense,
@@ -62,24 +55,35 @@ class TestInstallmentControllerCurrency:
             mes_inicio_pago=date(2026, 6, 1),
         )
         assert isinstance(result, Ok)
+        purchase = result.ok()
 
-        creados = controller.generar_gastos_programados(2026, 6)
-        assert creados == 1
-
-        gastos_junio = expense_controller.list_expenses_by_month(2026, 6)
-        gastos_cuota = [
-            g for g in gastos_junio if g.installment_purchase_id == result.ok().id
+        gastos_mayo = [
+            g
+            for g in expense_controller.list_expenses_by_month(2026, 5)
+            if g.installment_purchase_id == purchase.id
         ]
-        assert len(gastos_cuota) == 1
-        assert gastos_cuota[0].currency == "USD"
+        assert gastos_mayo == []
 
-    def test_generar_gastos_programados_uyu_default(
+        for mes in (6, 7, 8, 9):
+            gastos_mes = [
+                g
+                for g in expense_controller.list_expenses_by_month(2026, mes)
+                if g.installment_purchase_id == purchase.id
+            ]
+            assert len(gastos_mes) == 1
+            assert gastos_mes[0].currency == "USD"
+            assert gastos_mes[0].monto == Decimal("3000.00")
+
+        # El respaldo idempotente no crea duplicados
+        assert controller.generar_gastos_programados(2026, 6) == 0
+
+    def test_crear_compra_cuotas_uyu_default(
         self,
         controller: InstallmentController,
         expense_controller: ExpenseController,
     ):
-        """Una compra sin moneda explícita genera gastos UYU."""
-        expense = self._create_expense(expense_controller, "UYU")
+        """Una compra UYU pre-genera sus cuotas en UYU y respeta idempotencia."""
+        expense = self._build_expense("UYU")
 
         result = controller.crear_compra_cuotas(
             expense=expense,
@@ -88,13 +92,14 @@ class TestInstallmentControllerCurrency:
             mes_inicio_pago=date(2026, 7, 1),
         )
         assert isinstance(result, Ok)
+        purchase = result.ok()
 
-        creados = controller.generar_gastos_programados(2026, 7)
-        assert creados == 1
-
-        gastos_julio = expense_controller.list_expenses_by_month(2026, 7)
-        gastos_cuota = [
-            g for g in gastos_julio if g.installment_purchase_id == result.ok().id
+        gastos_julio = [
+            g
+            for g in expense_controller.list_expenses_by_month(2026, 7)
+            if g.installment_purchase_id == purchase.id
         ]
-        assert len(gastos_cuota) == 1
-        assert gastos_cuota[0].currency == "UYU"
+        assert len(gastos_julio) == 1
+        assert gastos_julio[0].currency == "UYU"
+        assert gastos_julio[0].monto == Decimal("4000.00")
+        assert controller.generar_gastos_programados(2026, 7) == 0

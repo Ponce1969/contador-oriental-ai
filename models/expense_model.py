@@ -61,8 +61,11 @@ class Expense(BaseModel):
     installment_purchase_id: int | None = Field(
         default=None, description="ID de compra en cuotas asociada"
     )
+    installment_number: int | None = Field(
+        default=None, ge=1, description="Número de cuota (1..N)"
+    )
     pendiente: bool = Field(
-        default=False, description="Gasto pendiente de pago (ej: cuota auto-generada)"
+        default=False, description="Gasto pendiente de pago (ej: cuota futura)"
     )
 
     # Campos heredados de ShoppingItem (para compatibilidad temporal)
@@ -102,3 +105,25 @@ class Expense(BaseModel):
             if " " in self.categoria.value
             else self.categoria.value
         )
+
+    @property
+    def es_cuota(self) -> bool:
+        """Indica si este gasto corresponde a una cuota de tarjeta."""
+        return self.installment_purchase_id is not None
+
+    @property
+    def esta_pendiente(self) -> bool:
+        """Para cuotas, el estado deriva automáticamente de la fecha de vencimiento."""
+        if self.es_cuota:
+            return self.fecha > date.today()
+        return self.pendiente
+
+    @property
+    def esta_pagada(self) -> bool:
+        """Indica si el gasto o cuota está pagado a la fecha actual."""
+        return not self.esta_pendiente
+
+    @property
+    def estado_pago_label(self) -> str:
+        """Etiqueta legible del estado automático de pago."""
+        return "Pendiente" if self.esta_pendiente else "Pagada"

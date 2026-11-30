@@ -5,9 +5,11 @@ Diseño claro y cálido, alineado con el resto de la app.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import flet as ft
+from result import Err, Ok
 
 from controllers.family_member_controller import FamilyMemberController
 from controllers.installment_controller import InstallmentController
@@ -222,16 +224,22 @@ class PlanesView:
             return
 
         # ── Header: total del mes por moneda ──
-        total_mes: dict[str, Decimal] = {}
-        for plan in planes:
-            total_mes[plan.currency] = (
-                total_mes.get(plan.currency, Decimal("0")) + plan.monto_por_cuota
-            )
+        hoy = date.today()
+        resumen_mes = self.controller.obtener_resumen_mes(
+            hoy.year, hoy.month, ref_date=hoy
+        )
+        total_mes: dict[str, Decimal] = resumen_mes.get("totales_por_moneda", {})
+        cantidad_mes = int(resumen_mes.get("cantidad", 0))
 
         partes_total = [
             format_pesos(total_mes[ccy], currency=ccy)
             for ccy in sorted(total_mes.keys())
         ]
+        resumen_texto = (
+            f"Cuotas de este mes: {' / '.join(partes_total)}"
+            if partes_total
+            else "Sin cuotas que venzan este mes"
+        )
 
         self._planes_column.controls.append(
             ft.Container(
@@ -239,18 +247,22 @@ class PlanesView:
                     controls=[
                         ft.Icon(ft.Icons.CREDIT_CARD, color=_EMERALD, size=20),
                         ft.Text(
-                            f"Cuotas del mes: {' / '.join(partes_total)}",
+                            resumen_texto,
                             size=14,
                             weight=ft.FontWeight.W_600,
                             color=_DARK,
                         ),
                         ft.Text(
-                            f"({len(planes)} compras activas)",
+                            (
+                                f"({cantidad_mes} cuotas este mes · "
+                                f"{len(planes)} planes activos)"
+                            ),
                             size=12,
                             color=_GREY,
                         ),
                     ],
                     spacing=8,
+                    wrap=True,
                 ),
                 bgcolor="#ECFDF5",
                 padding=ft.Padding(left=16, top=10, right=16, bottom=10),
@@ -266,6 +278,11 @@ class PlanesView:
             ratio = float(pagadas / plan.numero_cuotas)
             celebrando = ratio >= 0.80
             cuota_fmt = format_pesos(plan.monto_por_cuota, currency=plan.currency)
+            restante_fmt = format_pesos(plan.monto_restante, currency=plan.currency)
+            inicio_str = plan.base_mes_inicio().strftime("%m/%Y")
+            fin_str = (
+                plan.fecha_ultima_cuota or plan.fecha_cuota(plan.numero_cuotas)
+            ).strftime("%m/%Y")
 
             self._planes_column.controls.append(
                 ft.Container(
@@ -284,7 +301,8 @@ class PlanesView:
                                             ft.Text(
                                                 (
                                                     f"{plan.nombre_tarjeta} · "
-                                                    f"{cuota_fmt} c/u"
+                                                    f"{cuota_fmt} c/u · "
+                                                    f"{inicio_str} → {fin_str}"
                                                 ),
                                                 size=11,
                                                 color=_GREY,
@@ -301,6 +319,14 @@ class PlanesView:
                                         weight=ft.FontWeight.BOLD,
                                         color=_DARK,
                                     ),
+                                    ft.IconButton(
+                                        icon=ft.Icons.DELETE_OUTLINE,
+                                        icon_color=_RUBY,
+                                        tooltip="Eliminar plan de cuotas",
+                                        on_click=lambda _, p=plan: (
+                                            self._confirm_delete_plan(p)
+                                        ),
+                                    ),
                                 ],
                             ),
                             ft.Container(height=10),
@@ -309,7 +335,10 @@ class PlanesView:
                             ft.Row(
                                 controls=[
                                     ft.Text(
-                                        f"Restan {plan.cuotas_restantes} cuotas",
+                                        (
+                                            f"Restan {plan.cuotas_restantes} cuotas "
+                                            f"({restante_fmt})"
+                                        ),
                                         size=11,
                                         weight=ft.FontWeight.W_600,
                                         color=_EMERALD,
@@ -355,3 +384,53 @@ class PlanesView:
                     animate=ft.Animation(500, ft.AnimationCurve.EASE_OUT),
                 )
             )
+
+    def _confirm_delete_plan(self, plan) -> None:
+        """Confirmar y eliminar un plan de cuotas junto con sus gastos mensuales."""
+        if plan.id is None:
+            return
+        purchase_id = plan.id
+
+        def _cerrar(_):
+            dialog.open = False
+            self.page.update()
+
+        def _confirmar(_):
+            dialog.open = False
+            self.page.update()
+            res = self.controller.eliminar_plan(purchase_id)
+            match res:
+                case Ok(_):
+                    self._render_planes()
+                    self.page.update()
+                case Err(err):
+                    self.page.overlay.append(
+                        ft.SnackBar(
+                            ft.Text(f"No se pudo eliminar el plan: {err}"),
+                            open=True,
+                            bgcolor=ft.Colors.RED_600,
+                        )
+                    )
+                    self.page.update()
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Eliminar plan de cuotas"),
+            content=ft.Text(
+                f"¿Eliminar '{plan.descripcion}' ({plan.numero_cuotas} cuotas)?\n"
+                "Se quitarán todas sus cuotas del presupuesto mensual."
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=_cerrar),
+                ft.ElevatedButton(
+                    "Eliminar",
+                    bgcolor=_RUBY,
+                    color=ft.Colors.WHITE,
+                    on_click=_confirmar,
+                ),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        self.page.overlay.append(dialog)
+        dialog.open = True
+        self.page.update()
