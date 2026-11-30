@@ -69,9 +69,6 @@ Thumbs.db
 # Flet
 .flet/
 
-# UV
-uv.lock
-
 # Scripts (no necesarios en producción)
 scripts/
 
