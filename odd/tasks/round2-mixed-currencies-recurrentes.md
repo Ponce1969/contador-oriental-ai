@@ -68,7 +68,7 @@ contains the same incomes the dashboard shows for that month.
 - T2, S4: Old-month re-upsert + warning-level sync logging. Route: gentle-ai-worker. Commit: 09deed1
 - T3, S3: Recurring income date bound in list_for_month. Route: gentle-ai-worker. Commit: 9efbf2d
 - T3b, S5: Fix swapped (year, month) args in ai_controller current-month income query. Route: gentle-ai-worker. Commit: 2bc091a
-- T4, S2: Household per-currency balances + mid-rate equivalent line. Route: gentle-ai-worker. Commit: -
+- T4, S2: Household per-currency balances + mid-rate equivalent line. Route: gentle-ai-worker. Commit: 6d5220c
 
 ## Log
 
