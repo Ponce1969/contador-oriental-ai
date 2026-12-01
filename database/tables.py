@@ -547,6 +547,8 @@ class HouseholdSettlementTable(Base):
         Integer, ForeignKey("familias.id", ondelete="RESTRICT"), nullable=False
     )
     monto: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    # S2: moneda del pago; default 'UYU' para filas legacy (migración 030)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="UYU")
     fecha: Mapped[date] = mapped_column(Date, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 

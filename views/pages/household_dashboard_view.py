@@ -25,6 +25,9 @@ class HouseholdDashboardView:
         self.household = None
         self.members = []
         self.balances = []
+        # Equivalente total del hogar en UYU (informativo); None = sin
+        # cotización almacenada → la línea se omite por completo (S2).
+        self.equivalente_uyu = None
 
     def load_data(self):
         res = self.controller.get_current_household()
@@ -39,6 +42,12 @@ class HouseholdDashboardView:
             balances_res = self.controller.get_balance()
             if balances_res.is_ok():
                 self.balances = balances_res.unwrap()
+
+            equiv_res = self.controller.get_uyu_equivalent()
+            if equiv_res.is_ok():
+                self.equivalente_uyu = equiv_res.unwrap()
+            else:
+                self.equivalente_uyu = None
 
     def create_household_ui(self):
         nombre_field = ft.TextField(
@@ -226,7 +235,16 @@ class HouseholdDashboardView:
                 ],
             )
             monto_field = ft.TextField(
-                label="Monto ($)", keyboard_type=ft.KeyboardType.NUMBER
+                label="Monto", keyboard_type=ft.KeyboardType.NUMBER
+            )
+            settlement_currency_dropdown = ft.Dropdown(
+                label="Moneda",
+                value="UYU",
+                width=140,
+                options=[
+                    ft.dropdown.Option(key="UYU", text="UYU"),
+                    ft.dropdown.Option(key="USD", text="USD"),
+                ],
             )
 
             def close_dialog(e):
@@ -250,6 +268,7 @@ class HouseholdDashboardView:
                         recipient_familia_id=int(destinatario_dropdown.value),
                         monto=monto,
                         fecha=datetime.date.today(),
+                        currency=settlement_currency_dropdown.value or "UYU",
                     )
                     if res.is_ok():
                         self.page.overlay.append(
@@ -301,6 +320,7 @@ class HouseholdDashboardView:
                             ft.Container(height=10),
                             destinatario_dropdown,
                             monto_field,
+                            settlement_currency_dropdown,
                         ],
                         tight=True,
                     ),
@@ -324,26 +344,54 @@ class HouseholdDashboardView:
 
             balance_cards = []
             for b in self.balances:
+                lineas: list[ft.Control] = [
+                    ft.Text(b.familia_nombre, weight=ft.FontWeight.BOLD)
+                ]
+                # S2: UNA línea por moneda por miembro (UYU y USD jamás se
+                # suman en una cifra sola)
+                for ccy, cb in b.balances_by_currency.items():
+                    lineas.append(
+                        ft.Text(f"{ccy} — Aportó: $ {cb.total_contributed:.2f}")
+                    )
+                    lineas.append(
+                        ft.Text(
+                            f"{ccy} — Balance: $ {cb.net_balance:.2f}",
+                            color=ft.Colors.RED
+                            if cb.net_balance > 0
+                            else ft.Colors.GREEN,
+                        )
+                    )
+                if not b.balances_by_currency:
+                    lineas.append(
+                        ft.Text(
+                            "Sin movimientos compartidos",
+                            italic=True,
+                            size=12,
+                            color=ft.Colors.BLUE_GREY_400,
+                        )
+                    )
                 balance_cards.append(
                     ft.Card(
                         content=ft.Container(
                             padding=15,
                             bgcolor=ft.Colors.WHITE,
-                            content=ft.Column(
-                                [
-                                    ft.Text(
-                                        b.familia_nombre, weight=ft.FontWeight.BOLD
-                                    ),
-                                    ft.Text(f"Aportó: $ {b.total_contributed:.2f}"),
-                                    ft.Text(
-                                        f"Balance: $ {b.net_balance:.2f}",
-                                        color=ft.Colors.RED
-                                        if b.net_balance > 0
-                                        else ft.Colors.GREEN,
-                                    ),
-                                ]
-                            ),
+                            content=ft.Column(lineas),
                         )
+                    )
+                )
+
+            # Línea informativa ÚNICA: equivalente total en UYU al tipo
+            # medio de la última cotización. Sin cotización almacenada →
+            # equivalente_uyu es None y la línea no se muestra (sin crash,
+            # sin número inventado).
+            equivalente_lineas: list[ft.Control] = []
+            if self.equivalente_uyu is not None:
+                equivalente_lineas.append(
+                    ft.Text(
+                        f"Equivalente total en UYU: $ {self.equivalente_uyu:.2f}",
+                        size=13,
+                        italic=True,
+                        color=ft.Colors.BLUE_GREY_600,
                     )
                 )
 
@@ -414,6 +462,7 @@ class HouseholdDashboardView:
                                     italic=True,
                                     color=ft.Colors.BLUE_GREY_400,
                                 ),
+                                *equivalente_lineas,
                             ]
                         ),
                         width=float("inf"),

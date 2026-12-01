@@ -8,7 +8,7 @@ from result import Err, Ok, Result
 
 from controllers.base_controller import BaseController
 from core.events import Event, EventType
-from models.errors import AppError, UnauthorizedError
+from models.errors import AppError, UnauthorizedError, ValidationError
 from models.household_model import (
     ExpenseFeedPage,
     Household,
@@ -18,6 +18,7 @@ from models.household_model import (
     MemberBalance,
     SharedExpenseLink,
 )
+from repositories.exchange_rate_repository import ExchangeRateRepository
 from repositories.household.audit_repository import HouseholdAuditLogRepository
 from repositories.household.household_repository import HouseholdRepository
 from repositories.household.invitation_repository import HouseholdInvitationRepository
@@ -366,14 +367,68 @@ class HouseholdController(BaseController):
             logger.error(f"[HouseholdController] get_balance error: {e}")
             return Err(e)
 
-    def record_settlement(
-        self, recipient_familia_id: int, monto: Decimal, fecha: date
-    ) -> Result[HouseholdSettlement, Exception]:
+    def get_uyu_equivalent(self) -> Result[Decimal | None, Exception]:
+        """Equivalente total del hogar en UYU (línea informativa del dashboard).
+
+        Usa la ÚLTIMA cotización diaria almacenada
+        (ExchangeRateRepository.get_latest) y el tipo medio
+        mid = (compra + venta) / 2 (S2 / decisión "híbrido": los balances
+        siguen siendo por moneda; esta línea es solo informativa).
+
+        Si no hay ninguna fila de cotización devuelve Ok(None): la vista
+        omite la línea entera en vez de mostrar un número inventado.
+        """
         try:
             familia_id = self._ensure_familia_id()
             with self._get_session() as session:
                 member_repo = HouseholdMemberRepository(session)
+                link_repo = SharedExpenseLinkRepository(session)
                 settlement_repo = HouseholdSettlementRepository(session)
+
+                membership = member_repo.get_active_membership(familia_id)
+                if not membership:
+                    return Ok(None)
+
+                service = HouseholdBalanceService(
+                    link_repo, settlement_repo, member_repo, session
+                )
+                balances = service.compute_balance(
+                    membership.household_id, familia_id, None, None
+                )
+                rate = ExchangeRateRepository(session).get_latest()
+                if rate is None:
+                    return Ok(None)
+                return Ok(
+                    HouseholdBalanceService.uyu_equivalent_total(
+                        balances, rate.compra, rate.venta
+                    )
+                )
+        except Exception as e:
+            logger.error(f"[HouseholdController] get_uyu_equivalent error: {e}")
+            return Err(e)
+
+    def record_settlement(
+        self,
+        recipient_familia_id: int,
+        monto: Decimal,
+        fecha: date,
+        currency: str = "UYU",
+    ) -> Result[HouseholdSettlement, Exception]:
+        try:
+            familia_id = self._ensure_familia_id()
+            if currency not in ("UYU", "USD"):
+                raise ValidationError(
+                    f"Moneda inválida: {currency!r}. Usá UYU o USD."
+                )
+            with self._get_session() as session:
+                member_repo = HouseholdMemberRepository(session)
+                # SettlementService (fuera de la superficie de T4) llama a
+                # repo.create() sin currency; el repo aplica este default,
+                # así el pago nuevo registra la moneda elegida en la UI sin
+                # romper el flujo de validaciones existente.
+                settlement_repo = HouseholdSettlementRepository(
+                    session, default_currency=currency
+                )
 
                 membership = member_repo.get_active_membership(familia_id)
                 if not membership:
