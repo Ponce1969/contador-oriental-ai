@@ -4,15 +4,31 @@ Repository para gestión de gastos familiares
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import date
 
+from result import Result
 from sqlalchemy.orm import Session
 
 from database.tables import ExpenseTable
+from models.errors import DatabaseError
 from models.expense_model import Expense
 from repositories.base_table_repository import BaseTableRepository
 from repositories.mappers import to_domain, to_table
+
+logger = logging.getLogger(__name__)
+
+# Campos que el formulario de edición de gastos NO expone (expenses_view):
+# la vista los arma con los defaults del modelo (None/False), así que en una
+# edición se conserva el valor almacenado salvo que el caller los pase
+# explícitamente (ver ExpenseRepository.update).
+CAMPOS_NO_EXPUESTOS_EN_EDICION = (
+    "notas",
+    "pendiente",
+    "installment_purchase_id",
+    "installment_number",
+)
 
 
 class ExpenseRepository(BaseTableRepository[Expense, ExpenseTable]):
@@ -41,6 +57,39 @@ class ExpenseRepository(BaseTableRepository[Expense, ExpenseTable]):
         table_row.pendiente = entity.pendiente
         table_row.installment_purchase_id = entity.installment_purchase_id
         table_row.installment_number = entity.installment_number
+
+    def update(self, entity: Expense) -> Result[Expense, DatabaseError]:
+        """Actualizar un gasto conservando los campos no provistos por el caller.
+
+        El formulario de edición (expenses_view) no expone `notas`,
+        `pendiente`, `installment_purchase_id` ni `installment_number` y los
+        arma con los defaults del modelo. Si el caller no los pasa
+        explícitamente (model_fields_set), se preserva el valor almacenado
+        en la fila; pasarlos explícitamente sí los actualiza o limpia.
+        """
+        if entity.id is not None:
+            try:
+                query = self.session.query(ExpenseTable).filter(
+                    ExpenseTable.id == entity.id
+                )
+                query = self._filter_by_family(query)
+                stored = query.first()
+                if stored is not None:
+                    preserved = {}
+                    for field in CAMPOS_NO_EXPUESTOS_EN_EDICION:
+                        if field in entity.model_fields_set:
+                            continue
+                        value = getattr(stored, field)
+                        preserved[field] = (
+                            bool(value) if field == "pendiente" else value
+                        )
+                    if preserved:
+                        entity = entity.model_copy(update=preserved)
+            except Exception as exc:
+                # Si la lectura falla, super().update() sigue siendo quien
+                # decide y retorna el Err estándar.
+                logger.debug("No se pudieron leer campos a preservar: %s", exc)
+        return super().update(entity)
 
     def get_by_category(
         self, categoria: str, entorno: str | None = None

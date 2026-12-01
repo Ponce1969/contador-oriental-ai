@@ -732,7 +732,8 @@ class ExpensesView:
                 metodo_pago=selected_metodo,
                 es_recurrente=False,
                 frecuencia=None,
-                notas=None,
+                # notas / pendiente / installment_* no se envían: ExpenseRepository
+                # conserva los valores almacenados de los campos no provistos
                 entorno=self.entorno,
             )
 
