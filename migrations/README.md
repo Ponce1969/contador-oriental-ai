@@ -8,17 +8,17 @@ Sistema de migraciones inspirado en Django y Alembic para gestionar cambios en e
 
 ### **Ejecutar migraciones pendientes**
 ```bash
-python migrations/migrate.py migrate
+uv run fleting db migrate
 ```
 
 ### **Revertir última migración**
 ```bash
-python migrations/migrate.py rollback
+uv run fleting db rollback
 ```
 
 ### **Ver estado de migraciones**
 ```bash
-python migrations/migrate.py status
+uv run fleting db status
 ```
 
 ---
@@ -28,11 +28,10 @@ python migrations/migrate.py status
 ```
 migrations/
 ├── __init__.py
-├── migrate.py              # Script principal de migraciones
 ├── README.md              # Esta documentación
 ├── 001_initial.py         # Migración inicial
-├── 002_nombre.py          # Segunda migración
-└── 003_nombre.py          # Tercera migración
+├── 002_add_multiuser.py   # Segunda migración
+└── 003_restructure_family_members.py  # Tercera migración
 ```
 
 ---
@@ -66,7 +65,7 @@ def down(db):
 ### **Paso 2: Ejecutar migración**
 
 ```bash
-python migrations/migrate.py migrate
+uv run fleting db migrate
 ```
 
 ---
@@ -105,7 +104,7 @@ CREATE DATABASE auditor_familiar;
 ### **Paso 4: Ejecutar migraciones**
 
 ```bash
-python migrations/migrate.py migrate
+uv run fleting db migrate
 ```
 
 ---
@@ -133,16 +132,16 @@ python migrations/migrate.py migrate
 
 ```bash
 # 1. Crear nueva migración
-# Crear archivo: migrations/002_add_email_to_users.py
+# Crear archivo: migrations/031_add_email_to_users.py
 
 # 2. Ver estado
-python migrations/migrate.py status
+uv run fleting db status
 
 # 3. Aplicar migración
-python migrations/migrate.py migrate
+uv run fleting db migrate
 
 # 4. Si hay error, revertir
-python migrations/migrate.py rollback
+uv run fleting db rollback
 ```
 
 ### **Producción (PostgreSQL)**
@@ -152,10 +151,10 @@ python migrations/migrate.py rollback
 # Editar configs/database_config.py
 
 # 2. Ejecutar migraciones
-python migrations/migrate.py migrate
+uv run fleting db migrate
 
 # 3. Verificar estado
-python migrations/migrate.py status
+uv run fleting db status
 ```
 
 ---
@@ -213,7 +212,7 @@ export POSTGRES_PASSWORD=secret
 
 La migración ya fue ejecutada. Verificar con:
 ```bash
-python migrations/migrate.py status
+uv run fleting db status
 ```
 
 ### **Error: "Connection refused"**
