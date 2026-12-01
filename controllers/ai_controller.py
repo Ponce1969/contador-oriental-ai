@@ -193,7 +193,7 @@ class AIController(BaseController):
                 )
             else:
                 # Usar income_service para incluir ingresos recurrentes
-                ingresos = income_service.list_for_month(mes_actual, anio_actual)
+                ingresos = income_service.list_for_month(anio_actual, mes_actual)
             # ── Totales por moneda ─────────────────────────────────────────
             gastos_por_moneda: dict[str, Decimal] = {}
             for g in gastos_mes:

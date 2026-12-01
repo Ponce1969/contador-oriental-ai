@@ -52,11 +52,22 @@ Required behavior: moving an expense across months re-upserts BOTH the old and t
 sync failures are logged at warning level with month context instead of silent pass/debug, without
 crashing user-facing flows.
 
+S5 — AI current-month context must query the correct month.
+Evidence: `controllers/ai_controller.py:196` calls
+`income_service.list_for_month(mes_actual, anio_actual)` but the signature is
+`list_for_month(year, month, ...)` (`services/domain/income_service.py:67`) — arguments swapped.
+Before S3 the unbounded recurring rule masked it (all recurring incomes were appended anyway);
+with the S3 bound the swapped call returns ZERO incomes for the AI current-month branch.
+Flagged by the T3 writer, verified by the parent (call site + signature read directly).
+Required behavior: the call passes (anio_actual, mes_actual); the AI current-month income context
+contains the same incomes the dashboard shows for that month.
+
 ## Tasks
 
 - T1, S1: Snapshot currency dimension (migration + upsert + readers). Route: gentle-ai-worker. Commit: -
 - T2, S4: Old-month re-upsert + warning-level sync logging. Route: gentle-ai-worker. Commit: -
-- T3, S3: Recurring income date bound in list_for_month. Route: gentle-ai-worker. Commit: -
+- T3, S3: Recurring income date bound in list_for_month. Route: gentle-ai-worker. Commit: 9efbf2d
+- T3b, S5: Fix swapped (year, month) args in ai_controller current-month income query. Route: gentle-ai-worker. Commit: (this commit)
 - T4, S2: Household per-currency balances + mid-rate equivalent line. Route: gentle-ai-worker. Commit: -
 
 ## Log
@@ -76,4 +87,7 @@ models/exchange_rate_model.py). income_service.get_total_by_month ALREADY groups
 (dict[str, Decimal]); the only income-side gap is list_for_month's unbounded recurring rule.
 Round-1 fixes (cfc0af4/864177f/8f66c4b) are merged to main; do not regress them.
 Tests run against the project's real PostgreSQL (per-test transaction rollback, tests/conftest.py;
-container auditor_familiar_db). Writers run sequentially to protect RED/GREEN evidence.
+container auditor_familiar_db). L5 (discovered in round, verified): the T3 writer flagged `controllers/ai_controller.py:196` passing
+(mes_actual, anio_actual) to list_for_month(year, month) — arguments swapped, masked before S3 by the
+unbounded recurring rule. Added as S5/T3b in this round because S3 makes the swap user-visible (AI
+current-month incomes would drop to zero).
