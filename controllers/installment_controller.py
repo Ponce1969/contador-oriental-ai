@@ -320,10 +320,13 @@ class InstallmentController(BaseController):
         """Resincronizar snapshots mensuales de los períodos modificados."""
         if not months or self._familia_id is None:
             return
-        try:
-            with self._get_session() as session:
-                snap_repo = MonthlySnapshotRepository(session, self._familia_id)
-                for anio, mes in sorted(months):
+        for anio, mes in sorted(months):
+            try:
+                with self._get_session() as session:
+                    snap_repo = MonthlySnapshotRepository(session, self._familia_id)
                     snap_repo.upsert_mes(anio, mes)
-        except Exception as exc:
-            logger.debug("Snapshot sync omitido: %s", exc)
+            except Exception as exc:
+                logger.warning(
+                    "Fallo al resincronizar snapshot: familia=%s anio=%s mes=%s: %s",
+                    self._familia_id, anio, mes, exc,
+                )

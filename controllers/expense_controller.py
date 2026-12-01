@@ -72,8 +72,11 @@ class ExpenseController(BaseController):
                         session, self._familia_id or 0
                     )
                     snap_repo.upsert_mes(gasto.fecha.year, gasto.fecha.month)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Fallo al resincronizar snapshot: familia=%s anio=%s mes=%s: %s",
+                    self._familia_id, gasto.fecha.year, gasto.fecha.month, exc,
+                )
 
         return result
 
@@ -116,22 +119,42 @@ class ExpenseController(BaseController):
             )
 
     def update_expense(self, expense: Expense) -> Result[Expense, AppError]:
-        """Actualizar un gasto existente y resincronizar snapshot."""
+        """Actualizar un gasto existente y resincronizar snapshot.
+
+        Captura la fecha ALMACENADA antes de actualizar (mismo patrón que
+        delete_expense) para poder resincronizar tanto el mes ORIGEN como el
+        mes DESTINO cuando la fecha cambió; si no cambió, un solo upsert.
+        """
+        fecha_anterior = None
         with self._get_session() as session:
             repo = ExpenseRepository(session, self._familia_id)
+            if expense.id is not None:
+                stored_result = repo.get_by_id(expense.id)
+                if isinstance(stored_result, Ok):
+                    stored = stored_result.ok()
+                    if stored:
+                        fecha_anterior = stored.fecha
             service = ExpenseService(repo)
             result = service.update_expense(expense)
 
         if isinstance(result, Ok):
             gasto = result.ok()
             if gasto:
-                try:
-                    with self._get_session() as session:
-                        MonthlySnapshotRepository(
-                            session, self._familia_id or 0
-                        ).upsert_mes(gasto.fecha.year, gasto.fecha.month)
-                except Exception:
-                    pass
+                meses = {(gasto.fecha.year, gasto.fecha.month)}
+                if fecha_anterior:
+                    meses.add((fecha_anterior.year, fecha_anterior.month))
+                for anio, mes in sorted(meses):
+                    try:
+                        with self._get_session() as session:
+                            MonthlySnapshotRepository(
+                                session, self._familia_id or 0
+                            ).upsert_mes(anio, mes)
+                    except Exception as exc:
+                        logger.warning(
+                            "Fallo al resincronizar snapshot: "
+                            "familia=%s anio=%s mes=%s: %s",
+                            self._familia_id, anio, mes, exc,
+                        )
 
         return result
 
@@ -154,8 +177,11 @@ class ExpenseController(BaseController):
                     MonthlySnapshotRepository(
                         session, self._familia_id or 0
                     ).upsert_mes(fecha_gasto.year, fecha_gasto.month)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Fallo al resincronizar snapshot: familia=%s anio=%s mes=%s: %s",
+                    self._familia_id, fecha_gasto.year, fecha_gasto.month, exc,
+                )
 
         return result
 
