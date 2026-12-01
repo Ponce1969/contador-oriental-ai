@@ -455,6 +455,7 @@ class HouseholdController(BaseController):
                                 "payer_familia_id": familia_id,
                                 "recipient_familia_id": recipient_familia_id,
                                 "monto": float(monto),
+                                "currency": currency,
                             },
                         )
                     )

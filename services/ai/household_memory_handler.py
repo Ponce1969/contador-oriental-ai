@@ -103,11 +103,13 @@ class HouseholdMemoryHandler:
             payer_id = event.data["payer_familia_id"]
             recipient_id = event.data["recipient_familia_id"]
             monto = event.data["monto"]
+            # Eventos legados (payload sin currency) → UYU, sin crashear.
+            currency = event.data.get("currency") or "UYU"
 
             content = (
                 f"Se registró un pago/liquidación (settlement) en el hogar "
-                f"{household_id}. La familia {payer_id} le pagó {monto} a la "
-                f"familia {recipient_id}."
+                f"{household_id}. La familia {payer_id} le pagó {monto} "
+                f"{currency} a la familia {recipient_id}."
             )
 
             emb_res = await self.embedding_service.generar_embedding(content)

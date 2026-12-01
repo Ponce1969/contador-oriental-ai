@@ -13,6 +13,20 @@ if TYPE_CHECKING:
 from core.session import SessionManager
 
 
+def format_card_amount(monto: Decimal | float, currency: str) -> str:
+    """
+    Monto por moneda para las tarjetas del dashboard (JD-B-006).
+
+    UYU conserva el '$' histórico ("$ 1500.00"); cualquier otra moneda usa
+    su código ISO como en el resto de la app ("USD 100.00", ver
+    services/infrastructure/formatters.py) — jamás '$' para USD.
+    """
+    ccy = str(currency).upper()
+    if ccy == "UYU":
+        return f"$ {monto:.2f}"
+    return f"{ccy} {monto:.2f}"
+
+
 class HouseholdDashboardView:
     def __init__(self, page: ft.Page, router: "Router"):
         self.page = page
@@ -351,11 +365,13 @@ class HouseholdDashboardView:
                 # suman en una cifra sola)
                 for ccy, cb in b.balances_by_currency.items():
                     lineas.append(
-                        ft.Text(f"{ccy} — Aportó: $ {cb.total_contributed:.2f}")
+                        ft.Text(
+                            f"Aportó: {format_card_amount(cb.total_contributed, ccy)}"
+                        )
                     )
                     lineas.append(
                         ft.Text(
-                            f"{ccy} — Balance: $ {cb.net_balance:.2f}",
+                            f"Balance: {format_card_amount(cb.net_balance, ccy)}",
                             color=ft.Colors.RED
                             if cb.net_balance > 0
                             else ft.Colors.GREEN,
