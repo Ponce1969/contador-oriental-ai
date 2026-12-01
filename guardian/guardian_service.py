@@ -26,6 +26,27 @@ import docker
 import docker.errors
 from docker.models.containers import Container
 
+try:
+    from guardian.log_watcher import (
+        LOG_WATCHER_RESTART_DELAY,
+        LOG_WATCHER_SERVICES,
+        LOG_WATCHER_STATE_FILE,
+        LOG_WATCHER_WINDOW,
+        DockerLogSource,
+        LogWatcher,
+        SignatureDeduper,
+    )
+except ImportError:  # ejecutado como script: python guardian/guardian_service.py
+    from log_watcher import (
+        LOG_WATCHER_RESTART_DELAY,
+        LOG_WATCHER_SERVICES,
+        LOG_WATCHER_STATE_FILE,
+        LOG_WATCHER_WINDOW,
+        DockerLogSource,
+        LogWatcher,
+        SignatureDeduper,
+    )
+
 # ============================================================================
 # CONFIGURACIÓN Y CONSTANTES
 # ============================================================================
@@ -33,6 +54,12 @@ from docker.models.containers import Container
 # Usar Final para constantes que no deben cambiar
 DISCORD_WEBHOOK_URL: Final[str] = os.environ["DISCORD_WEBHOOK_URL"]
 CHECK_INTERVAL: Final[int] = int(os.getenv("CHECK_INTERVAL", "60"))
+
+# Log watcher (S1-S5): habilitación, ventana de dedupe, estado y servicios
+# a colla (defaults definidos en guardian/log_watcher.py vía os.getenv).
+LOG_WATCHER_ENABLED: Final[bool] = os.getenv(
+    "LOG_WATCHER_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no")
 
 # Type alias para nombres de contenedores
 type ContainerName = Literal[
@@ -431,6 +458,11 @@ class GuardianConfig:
     webhook_url: str = DISCORD_WEBHOOK_URL
     check_interval: int = CHECK_INTERVAL
     expected_containers: tuple[ContainerName, ...] = EXPECTED_CONTAINERS
+    log_watcher_enabled: bool = LOG_WATCHER_ENABLED
+    log_watcher_window: int = LOG_WATCHER_WINDOW
+    log_watcher_state_file: str = LOG_WATCHER_STATE_FILE
+    log_watcher_services: tuple[str, ...] = LOG_WATCHER_SERVICES
+    log_watcher_restart_delay: int = LOG_WATCHER_RESTART_DELAY
 
     def __post_init__(self) -> None:
         """Validación post-inicialización."""
@@ -454,11 +486,17 @@ class GuardianService:
         self._notifier: DiscordNotifier | None = None
         self._monitor: ContainerMonitor | None = None
 
+        # Log watcher (S5): se construye en __aenter__ sin tocar el loop de
+        # salud de contenedores; sus fallos quedan contenidos en run_forever.
+        self._log_watcher: LogWatcher | None = None
+        self._watcher_task: asyncio.Task[None] | None = None
+
     async def __aenter__(self) -> Self:
         """Inicialización async del servicio."""
         self._notifier = DiscordNotifier(self._config.webhook_url)
         await self._notifier.__aenter__()
         self._monitor = ContainerMonitor(self._notifier)
+        self._log_watcher = self._build_log_watcher()
         return self
 
     async def __aexit__(
@@ -470,9 +508,77 @@ class GuardianService:
         """Limpieza async del servicio."""
         self._running = False
         self._shutdown_event.set()
+        await self._stop_log_watcher()
 
         if self._notifier:
             await self._notifier.__aexit__(exc_type, exc_val, exc_tb)
+
+    def _build_log_watcher(self) -> LogWatcher | None:
+        """
+        Construye el log watcher (S5) reutilizando el acceso a docker
+        (docker.from_env, igual que ContainerMonitor) y el MISMO notifier de
+        Discord. Un fallo aquí nunca baja al guardian: se registra y el
+        guardian sigue solo con monitoreo de contenedores.
+        """
+        if not self._config.log_watcher_enabled:
+            return None
+
+        try:
+            client = docker.from_env()
+            services = self._config.log_watcher_services
+            stop_event = self._shutdown_event
+
+            def source_factory() -> DockerLogSource:
+                return DockerLogSource(client, services, stop_event=stop_event)
+
+            deduper = SignatureDeduper(
+                window_seconds=self._config.log_watcher_window,
+                state_path=self._config.log_watcher_state_file,
+            )
+            # Sin webhook configurado → notifier None → log local (S4).
+            notifier = self._notifier if self._config.webhook_url else None
+            return LogWatcher(
+                source_factory,
+                notifier=notifier,
+                deduper=deduper,
+                restart_delay=float(self._config.log_watcher_restart_delay),
+            )
+        except Exception as e:
+            logger.exception(f"❌ No se pudo iniciar el log watcher: {e}")
+            return None
+
+    def _start_log_watcher(self) -> None:
+        """Lanza el log watcher como task alongside del monitoring loop."""
+        if self._log_watcher is None or self._watcher_task is not None:
+            return
+        self._watcher_task = asyncio.create_task(
+            self._log_watcher.run_forever(self._shutdown_event)
+        )
+        logger.info(
+            "👁️ Log watcher activo (servicios: %s)",
+            ", ".join(self._config.log_watcher_services),
+        )
+
+    async def _stop_log_watcher(self) -> None:
+        """Detiene el task del log watcher de forma contenida y limpia."""
+        task = self._watcher_task
+        if task is None:
+            return
+        self._watcher_task = None
+        try:
+            await asyncio.wait_for(task, timeout=5)
+        except TimeoutError:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        except asyncio.CancelledError:
+            # La corredora actual fue cancelada: cancelar el watcher y propagar.
+            task.cancel()
+            raise
+        except Exception as e:
+            logger.exception(f"❌ Error en el log watcher: {e}")
 
     async def _send_startup_notification(self) -> None:
         """Envía notificación de inicio del servicio."""
@@ -574,6 +680,7 @@ class GuardianService:
 
         self._running = True
         self._shutdown_event.clear()
+        self._start_log_watcher()
 
         try:
             await self._monitoring_loop()
@@ -581,6 +688,7 @@ class GuardianService:
             logger.info("🛡️ Señal de interrupción recibida")
         finally:
             self._running = False
+            await self._stop_log_watcher()
 
     def stop(self) -> None:
         """Solicita detención del servicio de forma segura."""
