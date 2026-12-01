@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import delete, desc, func, select
@@ -68,9 +69,17 @@ class SharedExpenseLinkRepository:
         self.session.execute(stmt)
 
     def sum_contributions_per_member(
-        self, household_id: int
+        self,
+        household_id: int,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> dict[tuple[int, str], Decimal]:
-        """Returns dict of (familia_id, currency) -> total_amount, per-currency."""
+        """Returns dict of (familia_id, currency) -> total_amount, per-currency.
+
+        Si start_date/end_date se proveen, solo se suman los gastos con fecha
+        dentro de [start_date, end_date] (límites inclusivos); None = sin
+        límite (comportamiento all-time histórico).
+        """
         stmt = (
             select(
                 SharedExpenseLinkTable.familia_id,
@@ -79,8 +88,12 @@ class SharedExpenseLinkRepository:
             )
             .join(ExpenseTable, ExpenseTable.id == SharedExpenseLinkTable.gasto_id)
             .where(SharedExpenseLinkTable.household_id == household_id)
-            .group_by(SharedExpenseLinkTable.familia_id, ExpenseTable.currency)
         )
+        if start_date is not None:
+            stmt = stmt.where(ExpenseTable.fecha >= start_date)
+        if end_date is not None:
+            stmt = stmt.where(ExpenseTable.fecha <= end_date)
+        stmt = stmt.group_by(SharedExpenseLinkTable.familia_id, ExpenseTable.currency)
         rows = self.session.execute(stmt).all()
         return {
             (r[0], r[1] or "UYU"): Decimal(r[2]) if r[2] else Decimal("0") for r in rows

@@ -41,27 +41,48 @@ class HouseholdSettlementRepository:
             created_at=settlement.created_at,
         )
 
-    def sum_per_member(self, household_id: int) -> dict[int, dict[str, Decimal]]:
+    def sum_per_member(
+        self,
+        household_id: int,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> dict[int, dict[str, Decimal]]:
         """
         Returns {familia_id: {"paid": Decimal, "received": Decimal}}
+
+        Si start_date/end_date se proveen, solo se suman los settlements con
+        fecha dentro de [start_date, end_date] (límites inclusivos); None =
+        sin límite (comportamiento all-time histórico).
         """
         stmt_paid = (
             select(
                 HouseholdSettlementTable.payer_familia_id,
                 func.sum(HouseholdSettlementTable.monto),
-            )
-            .where(HouseholdSettlementTable.household_id == household_id)
-            .group_by(HouseholdSettlementTable.payer_familia_id)
+            ).where(HouseholdSettlementTable.household_id == household_id)
         )
+        if start_date is not None:
+            stmt_paid = stmt_paid.where(HouseholdSettlementTable.fecha >= start_date)
+        if end_date is not None:
+            stmt_paid = stmt_paid.where(HouseholdSettlementTable.fecha <= end_date)
+        stmt_paid = stmt_paid.group_by(HouseholdSettlementTable.payer_familia_id)
         paid_rows = self.session.execute(stmt_paid).all()
 
         stmt_received = (
             select(
                 HouseholdSettlementTable.recipient_familia_id,
                 func.sum(HouseholdSettlementTable.monto),
+            ).where(HouseholdSettlementTable.household_id == household_id)
+        )
+        if start_date is not None:
+            stmt_received = stmt_received.where(
+                HouseholdSettlementTable.fecha >= start_date
             )
-            .where(HouseholdSettlementTable.household_id == household_id)
-            .group_by(HouseholdSettlementTable.recipient_familia_id)
+        if end_date is not None:
+            stmt_received = stmt_received.where(
+                HouseholdSettlementTable.fecha <= end_date
+            )
+        stmt_received = stmt_received.group_by(
+            HouseholdSettlementTable.recipient_familia_id
         )
         received_rows = self.session.execute(stmt_received).all()
 

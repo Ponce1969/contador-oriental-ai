@@ -343,6 +343,9 @@ class HouseholdController(BaseController):
     ) -> Result[list[MemberBalance], Exception]:
         try:
             familia_id = self._ensure_familia_id()
+            # Property 14: validar el periodo ANTES de cualquier consulta
+            # (design.md:1090); el servicio repite la validación como defensa.
+            HouseholdBalanceService.validate_period(start_date, end_date)
             with self._get_session() as session:
                 member_repo = HouseholdMemberRepository(session)
                 link_repo = SharedExpenseLinkRepository(session)
