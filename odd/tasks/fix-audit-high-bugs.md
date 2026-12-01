@@ -42,8 +42,8 @@ REQUIRES_REVIEW / has_unclassified flag instead of being silently dropped.
 ## Tasks
 
 - T1, S1: Fix expense-edit orphaning (preserve non-exposed fields). Route: gentle-ai-worker. Commit: cfc0af4
-- T2, S2: Implement period filtering + validation in household balance. Route: gentle-ai-worker. Commit: -
-- T3, S3: Fix aguinaldo concept classification (bonus computable, unknown flagged). Route: gentle-ai-worker. Commit: -
+- T2, S2: Implement period filtering + validation in household balance. Route: gentle-ai-worker. Commit: 864177f
+- T3, S3: Fix aguinaldo concept classification (bonus computable, unknown flagged). Route: gentle-ai-worker. Commit: 8f66c4b
 
 ## Log
 
