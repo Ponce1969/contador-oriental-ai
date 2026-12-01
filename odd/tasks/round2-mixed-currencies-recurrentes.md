@@ -1,0 +1,79 @@
+# Round 2: mixed currencies + recurring incomes + snapshot hygiene (2026-11-30)
+
+Follow-up to the 2026-11-30 audit (odd/tasks/fix-audit-high-bugs.md, closed and merged):
+the MEDIUM backlog the user approved. Read this document until ## Log before starting any task.
+
+## Specs
+
+S1 — Monthly expense snapshots must never sum UYU + USD into one figure.
+Evidence: `repositories/monthly_snapshot_repository.py:54-66` — `INSERT ... SELECT ... SUM(monto)
+AS total_dinero ... GROUP BY categoria` with no currency column in the table (migration 005,
+`migrations/005_add_monthly_snapshots.py:20-37`). USD expenses inflate the UYU figure for the AI's
+monthly comparison (`obtener_comparativa_mensual`, read at `controllers/ai_controller.py:299`).
+Decision (user, 2026-11-30): hybrid — figures stay per currency; never summed.
+Required behavior: the snapshot table gains a currency dimension (migration, additive); `upsert_mes`
+groups by (categoria, moneda); readers (obtener_comparativa_mensual and any other consumer) receive
+per-currency figures. Pre-existing rows with no currency are handled on next re-upsert of their month
+(snapshots are derived data and get overwritten). Migration is additive only — no destructive change,
+no data loss: expenses are the source of truth.
+
+S2 — Household balances per currency + informational UYU-equivalent at mid rate.
+Evidence: `services/domain/household/balance_service.py:64-71` collapses `(familia_id, currency)`
+across currencies and divides the mixed total by member count; `database/tables.py:547`
+household_settlements.monto has no currency column.
+Decision (user, 2026-11-30): hybrid — per-currency balances are the truth (never mixed);
+the household dashboard adds ONE informational line "equivalente total en UYU" computed with
+mid = (compra + venta) / 2 from the latest stored daily rate
+(`services/infrastructure/exchange_rate_service.py` fetches mid and derives compra/venta ±2.5%;
+`repositories/exchange_rate_repository.py` stores per-day). If no rate row exists, omit the
+equivalent line entirely (graceful, no crash, no fake number).
+Required behavior: compute_balance returns net balances split per currency per member; settlements
+register/sum per currency; household dashboard shows per-member per-currency net plus the
+informational equivalent line. The equal-share split also happens per currency (each currency's total
+divided by member count within that currency).
+
+S3 — Recurring incomes count only from their fecha onward; future months are projection.
+Evidence: `services/domain/income_service.py:80-83` — `if inc.es_recurrente: resultado.append(inc)`
+with no date bound; a recurring income created today mutates already-shown past months
+(history, dashboard "Últimos 3 meses", balance) and one dated next year inflates current months.
+Decision (user, 2026-11-30): "Desde fecha + proyección".
+Required behavior: `list_for_month(year, month)` includes a recurring income ONLY when its fecha
+falls on or before the end of that month (month(fecha) <= queried month). Past months before the
+income's fecha never include it (history immutable); queried months after fecha still include it
+(works as the projection). Non-recurring behavior unchanged.
+
+S4 — Snapshot hygiene: old-month refresh + no silent failures.
+Evidence: `controllers/expense_controller.py:126-134` — after update_expense only the NEW month is
+upserted (`upsert_mes(gasto.fecha.year, gasto.fecha.month)`), leaving the origin month's snapshot
+stale; snapshot sync failures are swallowed (`except Exception: pass` at :76-77 and :157-158,
+`logger.debug` at installment_controller.py:328-330).
+Required behavior: moving an expense across months re-upserts BOTH the old and the new month
+(capture the original fecha before update, same pattern as the delete path at :140-156); snapshot
+sync failures are logged at warning level with month context instead of silent pass/debug, without
+crashing user-facing flows.
+
+## Tasks
+
+- T1, S1: Snapshot currency dimension (migration + upsert + readers). Route: gentle-ai-worker. Commit: -
+- T2, S4: Old-month re-upsert + warning-level sync logging. Route: gentle-ai-worker. Commit: -
+- T3, S3: Recurring income date bound in list_for_month. Route: gentle-ai-worker. Commit: -
+- T4, S2: Household per-currency balances + mid-rate equivalent line. Route: gentle-ai-worker. Commit: -
+
+## Log
+
+L1 (user, verbatim, selecting the next batches): "si que es mas sano hacer segun el Arnes ? merge a
+main fudionamos o con el camino del Pr ? yo driria fusionar y seguir con lo demas asi saneamos la
+aplicacion de contador oriental ? que dices?"
+L2 (user decisions, ask_user_question round): selected batches "Monedas mezcladas" AND "Recurrentes
++ snapshots"; recurring semantics "Desde fecha + proyección".
+L3 (user decision, ask_user_choice): "Híbrido" — per-currency balances as truth + informational
+UYU-equivalent line at mid rate; explicitly rejected "todo convertido al mid" (debt would fluctuate
+with the daily rate).
+L4 (context): exchange-rate infrastructure verified before speccing — ExchangeRateService fetches
+interbank mid from exchangerate-api.com, derives compra/venta with ±2.5% spread, all Decimal, stored
+per day (services/infrastructure/exchange_rate_service.py, repositories/exchange_rate_repository.py,
+models/exchange_rate_model.py). income_service.get_total_by_month ALREADY groups per currency
+(dict[str, Decimal]); the only income-side gap is list_for_month's unbounded recurring rule.
+Round-1 fixes (cfc0af4/864177f/8f66c4b) are merged to main; do not regress them.
+Tests run against the project's real PostgreSQL (per-test transaction rollback, tests/conftest.py;
+container auditor_familiar_db). Writers run sequentially to protect RED/GREEN evidence.

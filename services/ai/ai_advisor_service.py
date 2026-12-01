@@ -728,13 +728,16 @@ class AIAdvisorService:
         Convierte CategoryMetric en hechos contables narrativos para el prompt.
         Python pre-calcula todo; el modelo solo lee y narra.
         Solo se inyecta si la consulta amerita comparación con meses anteriores.
+        Cada línea lleva su moneda ([UYU] / [USD]) y su cifra: las monedas
+        jamás se suman ni se comparan entre sí.
         """
         if not ctx.comparativa_meses or not self._es_pregunta_comparativa(pregunta):
             return ""
 
         lineas: list[str] = [
             "",
-            "### COMPARATIVA VS MES ANTERIOR ###",
+            "### COMPARATIVA VS MES ANTERIOR (una línea por moneda, "
+            "nunca sumar monedas distintas) ###",
         ]
 
         for m in ctx.comparativa_meses:
@@ -742,19 +745,20 @@ class AIAdvisorService:
             vtk = m.variacion_ticket_pct
             diag = m.diagnostico
 
-            ccy = getattr(m, "currency", "UYU")
+            ccy = m.currency or "UYU"
+            etiqueta = f"{m.categoria} [{ccy}]"
+            actual_str = format_pesos_ai(m.total_actual, currency=ccy)
+
             if vt is None:
-                actual_str = format_pesos_ai(m.total_actual, currency=ccy)
                 lineas.append(
-                    f"- {m.categoria}: {actual_str} este mes"
+                    f"- {etiqueta}: {actual_str} este mes"
                     f" (sin datos del mes anterior para comparar)."
                 )
                 continue
 
-            partes = [f"- {m.categoria}:"]
-            if vt is not None:
-                signo = "+" if vt > 0 else ""
-                partes.append(f"total {signo}{vt:.1f}% vs mes anterior")
+            partes = [f"- {etiqueta}:", f"total {actual_str} este mes"]
+            signo = "+" if vt > 0 else ""
+            partes.append(f"({signo}{vt:.1f}% vs mes anterior)")
             if vtk is not None:
                 signo_k = "+" if vtk > 0 else ""
                 partes.append(f"gasto promedio por compra {signo_k}{vtk:.1f}%")
