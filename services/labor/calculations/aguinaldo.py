@@ -21,9 +21,11 @@ COMPUTABLE_CONCEPTS = {
     IncomeConcept.SALARY.value,
     IncomeConcept.OVERTIME.value,
     IncomeConcept.COMMISSION.value,
+    IncomeConcept.BONUS.value,  # Bonificaciones / Gratificaciones (Ley 12.840)
     "salary",
     "overtime",
     "commission",
+    "bonus",
 }
 NON_COMPUTABLE_CONCEPTS = {
     IncomeConcept.AGUINALDO.value,
@@ -137,11 +139,25 @@ class AguinaldoCalculator:
                         if inc_id is not None:
                             month_income_ids.append(inc_id)
                             input_income_ids.append(inc_id)
+                    elif concept in NON_COMPUTABLE_CONCEPTS:
+                        # Excluido explícitamente por ley (salario vacacional y
+                        # aguinaldo previo): no suma ni requiere revisión.
+                        pass
                     elif concept is None or concept == "legacy_unclassified":
                         has_unclassified_incomes = True
                         explanation_notes.append(
                             f"Ingreso de {y}-{m:02d} por ${monto:.2f} "
                             "sin concepto clasificado requiere revisión."
+                        )
+                    else:
+                        # Concepto desconocido para la regla (ej. "other", "prize"
+                        # o futuros): no se suma en silencio, se marca para revisión
+                        # para que el resultado nunca diga "Cálculo exacto".
+                        has_unclassified_incomes = True
+                        explanation_notes.append(
+                            f"Ingreso de {y}-{m:02d} por ${monto:.2f} con concepto "
+                            f"'{concept}' no contemplado por la regla de aguinaldo "
+                            "requiere revisión."
                         )
 
                 months_breakdown.append(
