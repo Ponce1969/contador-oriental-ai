@@ -69,7 +69,10 @@ class IncomeService:
     ) -> list[Income]:
         """
         Ingresos relevantes para un mes dado:
-        - Recurrentes: siempre se muestran (sueldo, alquiler cobrado, etc.)
+        - Recurrentes: solo si su fecha ya comenzó (fecha fin del mes
+          consultado >= fecha del ingreso). Meses anteriores a la fecha nunca
+          los incluyen (historial inmutable); meses iguales o posteriores sí
+          (proyección).
         - No recurrentes: solo los registrados en ese mes específico
         """
         todos = self.list_incomes()
@@ -78,7 +81,8 @@ class IncomeService:
             if entorno and entorno != "consolidado" and inc.entorno != entorno:
                 continue
             if inc.es_recurrente:
-                resultado.append(inc)
+                if (inc.fecha.year, inc.fecha.month) <= (year, month):
+                    resultado.append(inc)
             elif inc.fecha.year == year and inc.fecha.month == month:
                 resultado.append(inc)
         return resultado
