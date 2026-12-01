@@ -26,6 +26,31 @@ def up(db):
     print("   - Filas existentes quedan en 'UYU' (default de la columna)")
 
 
+def _is_sqlalchemy_db(db) -> bool:
+    """True cuando db es una Session/Connection de SQLAlchemy (patrón 028)."""
+    return hasattr(db, "begin") or "sqlalchemy" in type(db).__module__
+
+
+def _exec(db, sql: str):
+    """Ejecuta SQL en el adaptador psycopg2 del runner o en SQLAlchemy.
+
+    El rollback real (fleting db rollback → core/migrations.py) pasa el
+    adaptador de core.database.get_connection(): su execute() devuelve un
+    cursor psycopg2 CRUDO (fetchone/fetchall, SIN scalar_one). Patrón
+    duck-typed de la migración 028, que funciona en ambos caminos.
+    """
+    if _is_sqlalchemy_db(db):
+        from sqlalchemy import text
+
+        return db.execute(text(sql))
+    return db.execute(sql)
+
+
+def _fetchone(db, sql: str):
+    """Primera fila del resultado en ambos caminos (cursor o Result)."""
+    return _exec(db, sql).fetchone()
+
+
 def down(db):
     """Quitar la columna currency SOLO si no hay datos primarios que destruir.
 
@@ -37,24 +62,28 @@ def down(db):
     esta migración existe para arreglar. Con filas no-UYU, down() se NIEGA
     con un mensaje para el operador; solo procede con CERO filas no-UYU.
     """
-    tiene_columna = db.execute(
-        text("""
+    row = _fetchone(
+        db,
+        """
         SELECT EXISTS (
             SELECT 1 FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'household_settlements'
               AND column_name = 'currency'
         )
-    """)
-    ).scalar_one()
+    """,
+    )
+    tiene_columna = bool(row and row[0])
 
     if tiene_columna:
-        no_uyu = db.execute(
-            text("""
+        row = _fetchone(
+            db,
+            """
             SELECT COUNT(*) FROM household_settlements
             WHERE currency IS DISTINCT FROM 'UYU'
-        """)
-        ).scalar_one()
+        """,
+        )
+        no_uyu = int(row[0]) if row else 0
         if no_uyu:
             raise RuntimeError(
                 f"Migración 030: down() RECHAZADA — {no_uyu} fila(s) de "
@@ -66,10 +95,11 @@ def down(db):
                 "UYU o eliminarlos) y vuelva a ejecutar el rollback."
             )
 
-    db.execute(
-        text("""
+    _exec(
+        db,
+        """
         ALTER TABLE household_settlements
             DROP COLUMN IF EXISTS currency
-    """)
+    """,
     )
     print("↩️ household_settlements: columna currency eliminada")
