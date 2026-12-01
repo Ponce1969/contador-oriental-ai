@@ -69,6 +69,7 @@ contains the same incomes the dashboard shows for that month.
 - T3, S3: Recurring income date bound in list_for_month. Route: gentle-ai-worker. Commit: 9efbf2d
 - T3b, S5: Fix swapped (year, month) args in ai_controller current-month income query. Route: gentle-ai-worker. Commit: 2bc091a
 - T4, S2: Household per-currency balances + mid-rate equivalent line. Route: gentle-ai-worker. Commit: 6d5220c
+- T5, S1-followup: Fix migration 029 down() (truncated constraint name + per-currency row cleanup). Route: gentle-ai-worker. Commit: 2774f3b
 
 ## Log
 
@@ -86,6 +87,13 @@ per day (services/infrastructure/exchange_rate_service.py, repositories/exchange
 models/exchange_rate_model.py). income_service.get_total_by_month ALREADY groups per currency
 (dict[str, Decimal]); the only income-side gap is list_for_month's unbounded recurring rule.
 Round-1 fixes (cfc0af4/864177f/8f66c4b) are merged to main; do not regress them.
+L6 (verifier finding + user decision, 2026-11-30): the independent verifier passed S1-S5 but found migration
+029's down() broken (drops the 68-char unique-constraint name that PostgreSQL truncates to 63, so the
+IF EXISTS no-ops and DROP COLUMN currency fails on the dependency; re-adding the 4-col unique would also
+hit duplicate keys on per-currency rows). User decided: fix it now (T5), leave the stuck native-review
+lineage review-a8502686c42e004a waiting for the upstream fix (gentle-ai#4663), and merge the round to
+main locally after T5.
+Writers run sequentially to protect RED/GREEN evidence.
 Tests run against the project's real PostgreSQL (per-test transaction rollback, tests/conftest.py;
 container auditor_familiar_db). L5 (discovered in round, verified): the T3 writer flagged `controllers/ai_controller.py:196` passing
 (mes_actual, anio_actual) to list_for_month(year, month) — arguments swapped, masked before S3 by the
