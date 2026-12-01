@@ -102,8 +102,33 @@ echo ""
 # Ejecutar migraciones
 # Nota: el entrypoint.sh del contenedor ya ejecuta `fleting db migrate` al arrancar,
 # así que este paso es una verificación, no el único respaldo de seguridad.
+# Ojo: el CLI de fleting traga las excepciones y sale con código 0 aunque una
+# migración falle (fleting/cli/cli.py main()), así que después del migrate
+# verificamos el estado aplicado llamando directamente a core.migrations:
+# cualquier fallo sale con código distinto de 0 y aborta el despliegue.
 echo "🔄 Ejecutando migraciones..."
 if docker compose exec app fleting db migrate; then
+    echo -e "${GREEN}✅ fleting db migrate ejecutado${NC}"
+else
+    echo -e "${RED}❌ Error en migraciones: despliegue abortado${NC}"
+    exit 1
+fi
+
+echo "🔍 Verificando migraciones aplicadas..."
+if docker compose exec app python -c "
+from pathlib import Path
+from core.migrations import applied_migrations
+
+applied = set(applied_migrations())
+files = {f.name for f in Path('migrations').glob('*.py') if f.name != '__init__.py'}
+pending = sorted(files - applied)
+missing = sorted(applied - files)
+if missing:
+    print('Aviso: migraciones aplicadas sin archivo: ' + ', '.join(missing))
+if pending:
+    raise SystemExit('Migraciones pendientes tras migrate: ' + ', '.join(pending))
+print('OK: ' + str(len(files)) + ' migraciones aplicadas')
+"; then
     echo -e "${GREEN}✅ Migraciones completadas${NC}"
 else
     echo -e "${RED}❌ Error en migraciones: despliegue abortado${NC}"
