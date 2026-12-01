@@ -125,9 +125,7 @@ def test_comparativa_mensual_expone_cifras_por_moneda(db_session, db_engine):
     try:
         repo = _mixed_month(db_session)
         metrics = [
-            m
-            for m in repo.obtener_comparativa_mensual(2026, 9)
-            if m.categoria == CAT
+            m for m in repo.obtener_comparativa_mensual(2026, 9) if m.categoria == CAT
         ]
         assert len(metrics) == 2, (
             f"Se esperaban 2 métricas (UYU y USD) para {CAT} y hay {len(metrics)}"

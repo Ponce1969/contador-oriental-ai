@@ -30,6 +30,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from result import Ok
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -55,9 +56,7 @@ def _clean_family(db_engine) -> None:
             text("DELETE FROM monthly_expense_snapshots WHERE familia_id = :f"),
             {"f": FAM_ID},
         )
-        conn.execute(
-            text("DELETE FROM expenses WHERE familia_id = :f"), {"f": FAM_ID}
-        )
+        conn.execute(text("DELETE FROM expenses WHERE familia_id = :f"), {"f": FAM_ID})
         conn.execute(text("DELETE FROM familias WHERE id = :f"), {"f": FAM_ID})
         conn.execute(
             text(
@@ -75,9 +74,7 @@ def _cleanup_family(db_engine) -> None:
             text("DELETE FROM monthly_expense_snapshots WHERE familia_id = :f"),
             {"f": FAM_ID},
         )
-        conn.execute(
-            text("DELETE FROM expenses WHERE familia_id = :f"), {"f": FAM_ID}
-        )
+        conn.execute(text("DELETE FROM expenses WHERE familia_id = :f"), {"f": FAM_ID})
         conn.execute(text("DELETE FROM familias WHERE id = :f"), {"f": FAM_ID})
         conn.commit()
 
@@ -131,9 +128,9 @@ def test_mover_gasto_recalcula_mes_origen_y_destino(
     ctrl = ExpenseController(session=db_session, familia_id=FAM_ID)
 
     res1 = ctrl.add_expense(_expense("4500", JUNIO, "Super junio"))
-    assert res1.is_ok()
+    assert isinstance(res1, Ok)
     res2 = ctrl.add_expense(_expense("700", JUNIO, "Café junio"))
-    assert res2.is_ok()
+    assert isinstance(res2, Ok)
 
     # Estado previo: junio incluye AMBOS gastos (4500 + 700).
     filas_junio, total_junio = _total_mes(db_session, 2026, 6)
@@ -172,7 +169,7 @@ def test_update_mismo_mes_hace_un_solo_upsert(hygiene_family, db_session):
     """(c) Actualizar sin cambiar de fecha debe hacer UN solo upsert."""
     ctrl = ExpenseController(session=db_session, familia_id=FAM_ID)
     res = ctrl.add_expense(_expense("4500", JUNIO, "Gasto junio"))
-    assert res.is_ok()
+    assert isinstance(res, Ok)
     gasto = res.ok()
 
     calls: list[tuple[int, int]] = []
@@ -196,7 +193,7 @@ def test_update_fallo_upsert_no_rompe_y_se_registra_warning(
     """(b) Un fallo de upsert en update no rompe el flujo y se registra a WARNING."""
     ctrl = ExpenseController(session=db_session, familia_id=FAM_ID)
     res = ctrl.add_expense(_expense("4500", JUNIO, "Gasto junio"))
-    assert res.is_ok()
+    assert isinstance(res, Ok)
     gasto = res.ok()
 
     gasto.fecha = JULIO
@@ -262,8 +259,9 @@ def test_delete_fallo_upsert_se_registra_warning(hygiene_family, db_session, cap
     """(d) delete_expense registra el fallo de upsert a WARNING con el mes."""
     ctrl = ExpenseController(session=db_session, familia_id=FAM_ID)
     res = ctrl.add_expense(_expense("4500", JUNIO, "Gasto junio"))
-    assert res.is_ok()
+    assert isinstance(res, Ok)
     gasto_id = res.ok().id
+    assert gasto_id is not None
 
     with caplog.at_level(logging.WARNING, logger=EXP_LOGGER):
         with patch.object(

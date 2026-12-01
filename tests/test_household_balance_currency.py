@@ -45,6 +45,7 @@ from controllers.household_controller import HouseholdController
 from database.tables import HouseholdSettlementTable
 from models.categories import ExpenseCategory, PaymentMethod
 from models.expense_model import Expense
+from models.household_model import MemberBalance
 from repositories.exchange_rate_repository import ExchangeRateRepository
 from repositories.expense_repository import ExpenseRepository
 from repositories.household.settlement_repository import (
@@ -68,9 +69,9 @@ def _crear_hogar_mixto(db_session, setup_test_data):
 
     inv = hh_1.create_invitation()
     assert isinstance(inv, Ok), f"create_invitation falló: {inv}"
-    join = HouseholdController(
-        session=db_session, familia_id=fid_2
-    ).accept_invitation(inv.ok().token)
+    join = HouseholdController(session=db_session, familia_id=fid_2).accept_invitation(
+        inv.ok().token
+    )
     assert isinstance(join, Ok), f"accept_invitation falló: {join}"
     hh_2 = HouseholdController(session=db_session, familia_id=fid_2)
 
@@ -85,7 +86,9 @@ def _crear_hogar_mixto(db_session, setup_test_data):
         )
     )
     assert isinstance(gasto_usd, Ok), f"add expense USD falló: {gasto_usd}"
-    share_usd = hh_1.share_expense(gasto_usd.ok().id)
+    gasto_id = gasto_usd.ok().id
+    assert gasto_id is not None
+    share_usd = hh_1.share_expense(gasto_id)
     assert isinstance(share_usd, Ok), f"share USD falló: {share_usd}"
 
     gasto_uyu = ExpenseRepository(db_session, fid_2).add(
@@ -99,13 +102,15 @@ def _crear_hogar_mixto(db_session, setup_test_data):
         )
     )
     assert isinstance(gasto_uyu, Ok), f"add expense UYU falló: {gasto_uyu}"
-    share_uyu = hh_2.share_expense(gasto_uyu.ok().id)
+    gasto_id = gasto_uyu.ok().id
+    assert gasto_id is not None
+    share_uyu = hh_2.share_expense(gasto_id)
     assert isinstance(share_uyu, Ok), f"share UYU falló: {share_uyu}"
 
     return household, hh_1, hh_2, fid_1, fid_2
 
 
-def _por_familia(balances) -> dict[int, object]:
+def _por_familia(balances) -> dict[int, MemberBalance]:
     return {b.familia_id: b for b in balances}
 
 
@@ -161,11 +166,9 @@ class TestBalancesPorMoneda:
 
         # La suma de los nets es cero POR MONEDA (nunca entre monedas)
         for ccy in ("UYU", "USD"):
-            assert (
-                b1.balances_by_currency[ccy].net_balance
-                + b2.balances_by_currency[ccy].net_balance
-                == Decimal("0")
-            )
+            assert b1.balances_by_currency[ccy].net_balance + b2.balances_by_currency[
+                ccy
+            ].net_balance == Decimal("0")
 
     def test_equal_share_se_divide_por_moneda(self, db_session, setup_test_data):
         """(b) Cada moneda se divide entre los miembros: 100/2 y 3000/2."""
@@ -208,11 +211,15 @@ class TestSettlementsPorMoneda:
         assert settle.ok().currency == "USD"
 
         # La fila en la BD quedó etiquetada USD
-        stored = db_session.execute(
-            select(HouseholdSettlementTable.currency).where(
-                HouseholdSettlementTable.household_id == household.id
+        stored = (
+            db_session.execute(
+                select(HouseholdSettlementTable.currency).where(
+                    HouseholdSettlementTable.household_id == household.id
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert stored == ["USD"]
 
         # El repo suma POR MONEDA
@@ -254,11 +261,15 @@ class TestSettlementsPorMoneda:
         )
         db_session.flush()
 
-        monedas = db_session.execute(
-            select(HouseholdSettlementTable.currency).where(
-                HouseholdSettlementTable.household_id == household.id
+        monedas = (
+            db_session.execute(
+                select(HouseholdSettlementTable.currency).where(
+                    HouseholdSettlementTable.household_id == household.id
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert set(monedas) == {"UYU"}
 
         # Ambos (el nuevo y la fila legacy) suman juntos como UYU
@@ -357,7 +368,9 @@ class TestPeriodoPorMoneda:
                 )
             )
             assert isinstance(gasto, Ok), f"add expense falló: {gasto}"
-            share = ctrl.share_expense(gasto.ok().id)
+            gasto_id = gasto.ok().id
+            assert gasto_id is not None
+            share = ctrl.share_expense(gasto_id)
             assert isinstance(share, Ok), f"share_expense falló: {share}"
 
         return household, hh_1, fid_1, fid_2
@@ -366,9 +379,7 @@ class TestPeriodoPorMoneda:
         self, db_session, setup_test_data
     ):
         """(e) La ventana de marzo filtra USD y UYU; difiere del all-time."""
-        _, hh_1, fid_1, fid_2 = self._crear_hogar_historial(
-            db_session, setup_test_data
-        )
+        _, hh_1, fid_1, fid_2 = self._crear_hogar_historial(db_session, setup_test_data)
 
         historico = _por_familia(hh_1.get_balance().ok())
         # All-time: UYU total 5000 → 2500 c/u; USD total 100 → 50 c/u
@@ -381,9 +392,7 @@ class TestPeriodoPorMoneda:
         assert historico[fid_2].balances_by_currency["UYU"].net_balance == Decimal(
             "-500"
         )  # 2500 - 3000
-        assert historico[fid_2].balances_by_currency["USD"].net_balance == Decimal(
-            "50"
-        )
+        assert historico[fid_2].balances_by_currency["USD"].net_balance == Decimal("50")
 
         # Ventana de marzo (2026-03-01..2026-03-31): solo el UYU del 03-05
         ventana_res = hh_1.get_balance("2026-03-01", "2026-03-31")
@@ -391,9 +400,7 @@ class TestPeriodoPorMoneda:
         ventana = _por_familia(ventana_res.ok())
 
         # El net UYU de la ventana difiere del histórico (4500... no: 1500 vs 500)
-        assert (
-            ventana[fid_1].balances_by_currency["UYU"].net_balance == Decimal("1500")
-        )
+        assert ventana[fid_1].balances_by_currency["UYU"].net_balance == Decimal("1500")
         assert ventana[fid_1].balances_by_currency["UYU"].net_balance != (
             historico[fid_1].balances_by_currency["UYU"].net_balance
         )
@@ -405,11 +412,9 @@ class TestPeriodoPorMoneda:
         assert "USD" not in ventana[fid_1].balances_by_currency
         assert "USD" not in ventana[fid_2].balances_by_currency
         # Sigue sumando cero por moneda dentro de la ventana
-        assert (
-            ventana[fid_1].balances_by_currency["UYU"].net_balance
-            + ventana[fid_2].balances_by_currency["UYU"].net_balance
-            == Decimal("0")
-        )
+        assert ventana[fid_1].balances_by_currency["UYU"].net_balance + ventana[
+            fid_2
+        ].balances_by_currency["UYU"].net_balance == Decimal("0")
 
         # Ventana de febrero: USD presente con su propio net (-50 / +50)
         feb_res = hh_1.get_balance("2026-02-01", "2026-02-28")

@@ -41,6 +41,7 @@ from controllers.household_controller import HouseholdController
 from models.categories import ExpenseCategory, PaymentMethod
 from models.errors import ValidationError
 from models.expense_model import Expense
+from models.household_model import MemberBalance
 from repositories.expense_repository import ExpenseRepository
 from repositories.household.link_repository import SharedExpenseLinkRepository
 from repositories.household.member_repository import HouseholdMemberRepository
@@ -74,9 +75,9 @@ def _crear_hogar_con_historial(db_session, setup_test_data):
 
     inv = hh_1.create_invitation()
     assert isinstance(inv, Ok), f"create_invitation falló: {inv}"
-    join = HouseholdController(
-        session=db_session, familia_id=fid_2
-    ).accept_invitation(inv.ok().token)
+    join = HouseholdController(session=db_session, familia_id=fid_2).accept_invitation(
+        inv.ok().token
+    )
     assert isinstance(join, Ok), f"accept_invitation falló: {join}"
 
     repo = ExpenseRepository(db_session, fid_1)
@@ -92,7 +93,9 @@ def _crear_hogar_con_historial(db_session, setup_test_data):
             )
         )
         assert isinstance(gasto_res, Ok), f"add expense falló: {gasto_res}"
-        share = hh_1.share_expense(gasto_res.ok().id)
+        gasto_id = gasto_res.ok().id
+        assert gasto_id is not None
+        share = hh_1.share_expense(gasto_id)
         assert isinstance(share, Ok), f"share_expense falló: {share}"
 
     for fecha, monto in SETTLEMENTS:
@@ -102,7 +105,7 @@ def _crear_hogar_con_historial(db_session, setup_test_data):
     return household, hh_1, fid_1, fid_2
 
 
-def _por_familia(balances) -> dict[int, object]:
+def _por_familia(balances) -> dict[int, MemberBalance]:
     return {b.familia_id: b for b in balances}
 
 
@@ -122,9 +125,7 @@ class TestBalanceConPeriodo:
         self, db_session, setup_test_data
     ):
         """(S2.3) Sin start/end: all-time exacto, igual que antes del fix."""
-        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(
-            db_session, setup_test_data
-        )
+        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(db_session, setup_test_data)
 
         res = hh_1.get_balance()
         assert isinstance(res, Ok), f"get_balance falló: {res}"
@@ -139,13 +140,9 @@ class TestBalanceConPeriodo:
         assert por_fam[fid_2].net_balance == Decimal("10500")
         assert sum(b.net_balance for b in por_fam.values()) == Decimal("0")
 
-    def test_ventana_un_mes_difiere_del_historico(
-        self, db_session, setup_test_data
-    ):
+    def test_ventana_un_mes_difiere_del_historico(self, db_session, setup_test_data):
         """(S2.1) Ventana de 1 mes filtra gastos Y settlements; difiere del all-time."""
-        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(
-            db_session, setup_test_data
-        )
+        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(db_session, setup_test_data)
 
         historico = _por_familia(hh_1.get_balance().ok())
         ventana_res = hh_1.get_balance("2026-03-01", "2026-03-31")
@@ -166,9 +163,7 @@ class TestBalanceConPeriodo:
 
     def test_filtro_solo_start_date(self, db_session, setup_test_data):
         """(S2.1) Solo start_date: filtra desde la fecha (borde inclusive)."""
-        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(
-            db_session, setup_test_data
-        )
+        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(db_session, setup_test_data)
 
         res = hh_1.get_balance("2026-02-15", None)
         assert isinstance(res, Ok), f"get_balance(start) falló: {res}"
@@ -183,9 +178,7 @@ class TestBalanceConPeriodo:
 
     def test_filtro_solo_end_date(self, db_session, setup_test_data):
         """(S2.1) Solo end_date: filtra hasta la fecha (borde inclusive)."""
-        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(
-            db_session, setup_test_data
-        )
+        _, hh_1, fid_1, fid_2 = _crear_hogar_con_historial(db_session, setup_test_data)
 
         res = hh_1.get_balance(None, "2026-02-28")
         assert isinstance(res, Ok), f"get_balance(end) falló: {res}"
@@ -200,7 +193,8 @@ class TestBalanceConPeriodo:
     def test_rango_invertido_lanza_ValidationError_sin_consultas(
         self, db_session, setup_test_data
     ):
-        """(S2.2 / Property 14) start > end ⇒ ValidationError antes de CUALQUIER query."""
+        """(S2.2 / Property 14) start > end ⇒ ValidationError antes de
+        CUALQUIER query."""
         household, hh_1, fid_1, _ = _crear_hogar_con_historial(
             db_session, setup_test_data
         )
@@ -216,9 +210,7 @@ class TestBalanceConPeriodo:
         event.listen(conn, "before_cursor_execute", _contar)
         try:
             with pytest.raises(ValidationError):
-                service.compute_balance(
-                    household.id, fid_1, "2026-04-01", "2026-03-01"
-                )
+                service.compute_balance(household.id, fid_1, "2026-04-01", "2026-03-01")
             assert ejecutadas == [], (
                 f"se ejecutaron consultas antes de validar el rango: {ejecutadas}"
             )
@@ -228,9 +220,7 @@ class TestBalanceConPeriodo:
         # También valida ANTES del chequeo de membresía (requisito 6.7):
         # un caller no miembro debe recibir ValidationError, no NotAMemberError.
         with pytest.raises(ValidationError):
-            service.compute_balance(
-                household.id, 999999999, "2026-04-01", "2026-03-01"
-            )
+            service.compute_balance(household.id, 999999999, "2026-04-01", "2026-03-01")
 
         # El controller (estilo Result) envuelve el mismo ValidationError en Err
         res = hh_1.get_balance("2026-04-01", "2026-03-01")

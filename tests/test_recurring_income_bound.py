@@ -29,8 +29,9 @@ def service(db_session):
     return IncomeService(repo)
 
 
-def _recurring(family_member_id: int, fecha: date, descripcion: str,
-               entorno: str = "hogar") -> Income:
+def _recurring(
+    family_member_id: int, fecha: date, descripcion: str, entorno: str = "hogar"
+) -> Income:
     return Income(
         family_member_id=family_member_id,
         monto=Decimal("90000.00"),
@@ -56,9 +57,7 @@ def _one_off(family_member_id: int, fecha: date, descripcion: str) -> Income:
 
 def _snapshot(incomes: list[Income]) -> list[tuple]:
     """Identidad estable de la lista para comparar antes/después."""
-    return sorted(
-        (i.descripcion, i.fecha.isoformat(), str(i.monto)) for i in incomes
-    )
+    return sorted((i.descripcion, i.fecha.isoformat(), str(i.monto)) for i in incomes)
 
 
 class TestRecurringIncomeBound:
@@ -108,8 +107,9 @@ class TestRecurringIncomeBound:
 
         # Crear el recurrente (fecha mayo) después de tener el historial de marzo
         assert service.create_income(
-            _recurring(family_member_id, date(2026, 5, 31),
-                       f"{PREFIX}-sueldo-recurrente-mayo")
+            _recurring(
+                family_member_id, date(2026, 5, 31), f"{PREFIX}-sueldo-recurrente-mayo"
+            )
         ).is_ok()
 
         despues = _snapshot(service.list_for_month(2026, 3))
@@ -130,9 +130,9 @@ class TestRecurringIncomeBound:
             _one_off(family_member_id, date(2026, 3, 15), desc)
         ).is_ok()
 
-        assert any(
-            i.descripcion == desc for i in service.list_for_month(2026, 3)
-        ), "non-recurring income must appear in its own month"
+        assert any(i.descripcion == desc for i in service.list_for_month(2026, 3)), (
+            "non-recurring income must appear in its own month"
+        )
         assert not any(
             i.descripcion == desc for i in service.list_for_month(2026, 4)
         ), "non-recurring income must not leak into the next month"
@@ -145,12 +145,10 @@ class TestRecurringIncomeBound:
         hogar_desc = f"{PREFIX}-hogar-recurrente"
         campo_desc = f"{PREFIX}-campo-recurrente"
         assert service.create_income(
-            _recurring(family_member_id, date(2026, 5, 31), hogar_desc,
-                       entorno="hogar")
+            _recurring(family_member_id, date(2026, 5, 31), hogar_desc, entorno="hogar")
         ).is_ok()
         assert service.create_income(
-            _recurring(family_member_id, date(2026, 5, 31), campo_desc,
-                       entorno="campo")
+            _recurring(family_member_id, date(2026, 5, 31), campo_desc, entorno="campo")
         ).is_ok()
 
         junio_hogar = service.list_for_month(2026, 6, entorno="hogar")

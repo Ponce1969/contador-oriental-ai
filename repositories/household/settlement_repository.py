@@ -73,13 +73,11 @@ class HouseholdSettlementRepository:
         fecha dentro de [start_date, end_date] (límites inclusivos); None =
         sin límite (comportamiento all-time histórico).
         """
-        stmt_paid = (
-            select(
-                HouseholdSettlementTable.payer_familia_id,
-                HouseholdSettlementTable.currency,
-                func.sum(HouseholdSettlementTable.monto),
-            ).where(HouseholdSettlementTable.household_id == household_id)
-        )
+        stmt_paid = select(
+            HouseholdSettlementTable.payer_familia_id,
+            HouseholdSettlementTable.currency,
+            func.sum(HouseholdSettlementTable.monto),
+        ).where(HouseholdSettlementTable.household_id == household_id)
         if start_date is not None:
             stmt_paid = stmt_paid.where(HouseholdSettlementTable.fecha >= start_date)
         if end_date is not None:
@@ -90,13 +88,11 @@ class HouseholdSettlementRepository:
         )
         paid_rows = self.session.execute(stmt_paid).all()
 
-        stmt_received = (
-            select(
-                HouseholdSettlementTable.recipient_familia_id,
-                HouseholdSettlementTable.currency,
-                func.sum(HouseholdSettlementTable.monto),
-            ).where(HouseholdSettlementTable.household_id == household_id)
-        )
+        stmt_received = select(
+            HouseholdSettlementTable.recipient_familia_id,
+            HouseholdSettlementTable.currency,
+            func.sum(HouseholdSettlementTable.monto),
+        ).where(HouseholdSettlementTable.household_id == household_id)
         if start_date is not None:
             stmt_received = stmt_received.where(
                 HouseholdSettlementTable.fecha >= start_date

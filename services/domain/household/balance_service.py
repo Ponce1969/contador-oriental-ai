@@ -33,9 +33,7 @@ class HouseholdBalanceService:
         self.session = session
 
     @staticmethod
-    def _parse_period_bound(
-        value: str | date | None, label: str
-    ) -> date | None:
+    def _parse_period_bound(value: str | date | None, label: str) -> date | None:
         """Parsea un límite de periodo ISO (AAAA-MM-DD) defensivamente.
 
         Cualquier entrada no parseable lanza ValidationError (nunca un
@@ -49,8 +47,7 @@ class HouseholdBalanceService:
             return date.fromisoformat(value)
         except (TypeError, ValueError):
             raise ValidationError(
-                f"Fecha de {label} inválida: {value!r}. "
-                "Usá el formato ISO AAAA-MM-DD."
+                f"Fecha de {label} inválida: {value!r}. Usá el formato ISO AAAA-MM-DD."
             ) from None
 
     @classmethod

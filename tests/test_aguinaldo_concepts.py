@@ -22,12 +22,42 @@ from services.labor.domain.models import CalculationRequest
 # Semestre 1 (junio): meses diciembre 2025 .. mayo 2026, todos pasados con
 # today=date(2026, 6, 1) -> sin proyecciones, estado solo depende de conceptos.
 _SALARY_MONTHS = [
-    {"id": 1, "monto": Decimal("45000.00"), "fecha": date(2025, 12, 5), "concept": "salary"},
-    {"id": 2, "monto": Decimal("45000.00"), "fecha": date(2026, 1, 5), "concept": "salary"},
-    {"id": 3, "monto": Decimal("45000.00"), "fecha": date(2026, 2, 5), "concept": "salary"},
-    {"id": 4, "monto": Decimal("45000.00"), "fecha": date(2026, 3, 5), "concept": "salary"},
-    {"id": 5, "monto": Decimal("45000.00"), "fecha": date(2026, 4, 5), "concept": "salary"},
-    {"id": 6, "monto": Decimal("45000.00"), "fecha": date(2026, 5, 5), "concept": "salary"},
+    {
+        "id": 1,
+        "monto": Decimal("45000.00"),
+        "fecha": date(2025, 12, 5),
+        "concept": "salary",
+    },
+    {
+        "id": 2,
+        "monto": Decimal("45000.00"),
+        "fecha": date(2026, 1, 5),
+        "concept": "salary",
+    },
+    {
+        "id": 3,
+        "monto": Decimal("45000.00"),
+        "fecha": date(2026, 2, 5),
+        "concept": "salary",
+    },
+    {
+        "id": 4,
+        "monto": Decimal("45000.00"),
+        "fecha": date(2026, 3, 5),
+        "concept": "salary",
+    },
+    {
+        "id": 5,
+        "monto": Decimal("45000.00"),
+        "fecha": date(2026, 4, 5),
+        "concept": "salary",
+    },
+    {
+        "id": 6,
+        "monto": Decimal("45000.00"),
+        "fecha": date(2026, 5, 5),
+        "concept": "salary",
+    },
 ]
 
 

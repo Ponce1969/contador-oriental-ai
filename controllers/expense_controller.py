@@ -75,7 +75,10 @@ class ExpenseController(BaseController):
             except Exception as exc:
                 logger.warning(
                     "Fallo al resincronizar snapshot: familia=%s anio=%s mes=%s: %s",
-                    self._familia_id, gasto.fecha.year, gasto.fecha.month, exc,
+                    self._familia_id,
+                    gasto.fecha.year,
+                    gasto.fecha.month,
+                    exc,
                 )
 
         return result
@@ -153,7 +156,10 @@ class ExpenseController(BaseController):
                         logger.warning(
                             "Fallo al resincronizar snapshot: "
                             "familia=%s anio=%s mes=%s: %s",
-                            self._familia_id, anio, mes, exc,
+                            self._familia_id,
+                            anio,
+                            mes,
+                            exc,
                         )
 
         return result
@@ -180,7 +186,10 @@ class ExpenseController(BaseController):
             except Exception as exc:
                 logger.warning(
                     "Fallo al resincronizar snapshot: familia=%s anio=%s mes=%s: %s",
-                    self._familia_id, fecha_gasto.year, fecha_gasto.month, exc,
+                    self._familia_id,
+                    fecha_gasto.year,
+                    fecha_gasto.month,
+                    exc,
                 )
 
         return result

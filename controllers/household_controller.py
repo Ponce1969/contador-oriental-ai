@@ -417,9 +417,7 @@ class HouseholdController(BaseController):
         try:
             familia_id = self._ensure_familia_id()
             if currency not in ("UYU", "USD"):
-                raise ValidationError(
-                    f"Moneda inválida: {currency!r}. Usá UYU o USD."
-                )
+                raise ValidationError(f"Moneda inválida: {currency!r}. Usá UYU o USD.")
             with self._get_session() as session:
                 member_repo = HouseholdMemberRepository(session)
                 # SettlementService (fuera de la superficie de T4) llama a

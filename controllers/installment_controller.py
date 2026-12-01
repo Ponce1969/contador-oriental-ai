@@ -328,5 +328,8 @@ class InstallmentController(BaseController):
             except Exception as exc:
                 logger.warning(
                     "Fallo al resincronizar snapshot: familia=%s anio=%s mes=%s: %s",
-                    self._familia_id, anio, mes, exc,
+                    self._familia_id,
+                    anio,
+                    mes,
+                    exc,
                 )
