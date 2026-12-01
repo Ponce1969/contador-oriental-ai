@@ -43,9 +43,11 @@ migrates at startup so the explicit step is a verification, not the only safety 
 
 ## Tasks
 
-- T1, S1: Settlement event currency + household card formatting. Route: gentle-ai-worker. Commit: 6938a0a
-- T2, S2: Migration 030 down() non-UYU guard. Route: gentle-ai-worker. Commit: 93792d8
-- T3, S3: deploy.sh migration command + fail-hard. Route: gentle-ai-worker. Commit: a332484
+- T1, S1: Settlement event currency + household card formatting. Route: gentle-ai-worker. Commit: 744e2c0
+- T2, S2: Migration 030 down() non-UYU guard. Route: gentle-ai-worker. Commit: ad1021d
+- T3, S3: deploy.sh migration command + fail-hard. Route: gentle-ai-worker. Commit: 8d8e797
+- T2b, S2-fix: 030 down() guard on the real psycopg2 adapter path (blocker B1). Route: gentle-ai-worker. Commit: 28ba130
+- T3b, S3-fix: deploy.sh fail-hard surviving the fleting CLI exit-0 swallow (blocker B2). Route: gentle-ai-worker. Commit: 5f753e0
 
 ## Log
 
@@ -64,3 +66,22 @@ L3 (context): production deployed at 644bf1d on 2026-12-01 (see memory
 deploy-orchestration-agente-oriental); migrations 029/030 applied there. Round-2 fixes merged
 to main; do not regress. Tests: real PostgreSQL per-test transaction rollback
 (tests/conftest.py; container auditor_familiar_db up). Writers run sequentially.
+L4 (independent verifier findings 2026-12-01, BLOCK — reopened T2/T3 as T2b/T3b):
+B1 (S2): the 030 guard calls db.execute(...).scalar_one(), but the real rollback runner passes the
+psycopg2 adapter (core/database.py returns a raw psycopg2 cursor; no scalar_one) — fleting db
+rollback raises AttributeError BEFORE the guard check in BOTH branches: with non-UYU rows data
+survives but no operator message; with all-UYU rows rollback is impossible (functional
+regression). Repository convention: migration 028 duck-types with _exec/_fetchall/_fetchone.
+Tests only exercised the SQLAlchemy db_session path. FIX: adapter-safe query pattern + a test
+covering the adapter path.
+B2 (S3): the fleting CLI wraps every command in except Exception: print(...) and main() returns
+exit 0 (fleting/cli/cli.py:139-142), so 'docker compose exec app fleting db migrate' exits 0 even
+on failure and deploy.sh's success branch always runs. FIX: verify real migration success in a
+way the CLI cannot swallow (invoke the raising callable in core/migrations.py directly, or
+verify applied state) — read core/migrations.py first.
+L5 (closure, 2026-12-01): both L4 blockers re-verified RESOLVED by the independent verifier
+(B1: adapter tests use core.database.get_connection() — the exact runner path — 7 tests pass,
+up() sha-identical; B2: verification snippet exits 1 on forced DB error and on doctored pending
+sets, bash -n clean, +25/-0). Full suite on the branch: 668 passed. Residual deploy-time smoke
+test: the migration-verification step has never run inside the real container — the next
+production deploy exercises it (it prints "OK: N migraciones aplicadas").
