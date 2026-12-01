@@ -99,6 +99,44 @@ class SharedExpenseLinkRepository:
             (r[0], r[1] or "UYU"): Decimal(r[2]) if r[2] else Decimal("0") for r in rows
         }
 
+    def sum_shared_expenses_by_fecha(
+        self,
+        household_id: int,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> list[tuple[date, str, Decimal]]:
+        """Gastos compartidos agrupados por (fecha, moneda) en UNA sola query.
+
+        S3 ("División por fecha de gasto"): el balance reparte cada gasto
+        entre los miembros activos EN LA FECHA del gasto. Este método
+        devuelve los totales agrupados por fecha para que el servicio calcule
+        el denominador de la cuota POR FECHA DISTINTA en memoria, sin hacer
+        un join ni una query por gasto (sin N+1).
+
+        Si start_date/end_date se proveen, solo se agrupan los gastos con
+        fecha dentro de [start_date, end_date] (límites inclusivos); None =
+        sin límite (all-time), igual que sum_contributions_per_member.
+        """
+        stmt = (
+            select(
+                ExpenseTable.fecha,
+                ExpenseTable.currency,
+                func.sum(ExpenseTable.monto),
+            )
+            .select_from(SharedExpenseLinkTable)
+            .join(ExpenseTable, ExpenseTable.id == SharedExpenseLinkTable.gasto_id)
+            .where(SharedExpenseLinkTable.household_id == household_id)
+        )
+        if start_date is not None:
+            stmt = stmt.where(ExpenseTable.fecha >= start_date)
+        if end_date is not None:
+            stmt = stmt.where(ExpenseTable.fecha <= end_date)
+        stmt = stmt.group_by(ExpenseTable.fecha, ExpenseTable.currency)
+        rows = self.session.execute(stmt).all()
+        return [
+            (r[0], r[1] or "UYU", Decimal(r[2]) if r[2] else Decimal("0")) for r in rows
+        ]
+
     def get_feed(
         self,
         household_id: int,

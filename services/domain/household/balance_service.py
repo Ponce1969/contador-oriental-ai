@@ -163,16 +163,60 @@ class HouseholdBalanceService:
         for (_fid, ccy), amount in contributions.items():
             totals[ccy] = totals.get(ccy, Decimal("0")) + amount
 
-        # Equal share POR MONEDA: el total de CADA moneda se divide entre la
-        # cantidad de miembros del hogar. El bug de S2 dividía un total
-        # MEZCLADO por miembros (el comentario "equal_share is
-        # currency-independent" era falso); acá la división ocurre DENTRO de
-        # cada moneda y los resultados jamás se combinan entre sí.
-        member_count = Decimal(len(members))
-        equal_share_by_ccy: dict[str, Decimal] = {
-            ccy: (total / member_count if member_count > 0 else Decimal("0"))
-            for ccy, total in totals.items()
+        # S3 — "División por fecha de gasto" (decisión del owner
+        # 2026-12-01): cada gasto compartido se reparte SOLO entre los
+        # miembros que pertenecían al hogar EN LA FECHA del gasto (miembro
+        # activo sii su alta, `joined_at`, es <= la fecha del gasto). Se
+        # trae el detalle (fecha, moneda, total) en UNA query y los
+        # denominadores se calculan POR FECHA DISTINTA en memoria: cero
+        # queries por gasto (sin N+1). El numerador sigue siendo POR MONEDA
+        # (S2): los resultados jamás se combinan entre sí.
+        expense_rows = self.link_repo.sum_shared_expenses_by_fecha(
+            household_id, start_date=start, end_date=end
+        )
+
+        # Fecha de alta de cada miembro (None = sin fecha → tratado como
+        # miembro desde el inicio, nunca excluido).
+        join_dates = {
+            m.familia_id: (m.joined_at.date() if m.joined_at else None) for m in members
         }
+
+        # Totales por (fecha, moneda) para repartir cada fecha una sola vez.
+        by_fecha: dict[date, dict[str, Decimal]] = {}
+        for fecha, ccy, monto in expense_rows:
+            por_ccy = by_fecha.setdefault(fecha, {})
+            por_ccy[ccy] = por_ccy.get(ccy, Decimal("0")) + monto
+
+        # Miembros activos EN cada fecha (borde: si el gasto es ANTERIOR a
+        # la alta de todos los miembros actuales — p. ej. un gasto con
+        # fecha histórica compartido después — se reparte entre TODOS los
+        # miembros actuales; nunca división por cero ni excepción, y se
+        # conserva el invariante de suma cero (Property 15, design.md:1096)).
+        activos_por_fecha: dict[date, list[int]] = {}
+        for fecha in by_fecha:
+            activos = [
+                fid
+                for fid in member_ids
+                if join_dates[fid] is None or join_dates[fid] <= fecha
+            ]
+            activos_por_fecha[fecha] = activos or member_ids
+
+        # Cuota POR MONEDA de CADA miembro: para cada (fecha, moneda) se
+        # divide el total UNA vez entre los miembros activos en esa fecha y
+        # la cuota se asigna solo a ellos. Mismo estilo de redondeo Decimal
+        # que la división total/cantidad de round 1/2; un miembro activo
+        # desde el inicio acumula exactamente la cuota histórica.
+        equal_share_by_member: dict[tuple[int, str], Decimal] = {}
+        for fecha, totales in by_fecha.items():
+            activos = activos_por_fecha[fecha]
+            denominador = Decimal(len(activos))
+            for ccy, total in totales.items():
+                cuota = total / denominador
+                for fid in activos:
+                    key = (fid, ccy)
+                    equal_share_by_member[key] = (
+                        equal_share_by_member.get(key, Decimal("0")) + cuota
+                    )
 
         # Monedas con actividad del hogar en el periodo (aportes o
         # settlements); UYU primero (moneda base), el resto alfabético.
@@ -187,7 +231,7 @@ class HouseholdBalanceService:
             by_currency: dict[str, CurrencyBalance] = {}
             for ccy in currencies:
                 contributed = contributions.get((fid, ccy), Decimal("0"))
-                equal_share = equal_share_by_ccy.get(ccy, Decimal("0"))
+                equal_share = equal_share_by_member.get((fid, ccy), Decimal("0"))
                 settlement_data = settlements.get(
                     (fid, ccy), {"paid": Decimal("0"), "received": Decimal("0")}
                 )
