@@ -100,11 +100,14 @@ fi
 echo ""
 
 # Ejecutar migraciones
+# Nota: el entrypoint.sh del contenedor ya ejecuta `fleting db migrate` al arrancar,
+# así que este paso es una verificación, no el único respaldo de seguridad.
 echo "🔄 Ejecutando migraciones..."
-if docker compose exec app python -m migrations.migrate; then
+if docker compose exec app fleting db migrate; then
     echo -e "${GREEN}✅ Migraciones completadas${NC}"
 else
-    echo -e "${YELLOW}⚠️  Error en migraciones (puede ser normal si ya existen)${NC}"
+    echo -e "${RED}❌ Error en migraciones: despliegue abortado${NC}"
+    exit 1
 fi
 echo ""
 

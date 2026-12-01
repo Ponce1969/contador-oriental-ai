@@ -45,7 +45,7 @@ migrates at startup so the explicit step is a verification, not the only safety 
 
 - T1, S1: Settlement event currency + household card formatting. Route: gentle-ai-worker. Commit: 6938a0a
 - T2, S2: Migration 030 down() non-UYU guard. Route: gentle-ai-worker. Commit: 93792d8
-- T3, S3: deploy.sh migration command + fail-hard. Route: gentle-ai-worker. Commit: -
+- T3, S3: deploy.sh migration command + fail-hard. Route: gentle-ai-worker. Commit: a332484
 
 ## Log
 
