@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import delete, desc, func, select
+from sqlalchemy import case, delete, desc, func, select
 from sqlalchemy.orm import Session
 
 from database.tables import ExpenseTable, FamiliaTable, SharedExpenseLinkTable
@@ -67,6 +67,29 @@ class SharedExpenseLinkRepository:
             SharedExpenseLinkTable.household_id == household_id,
         )
         self.session.execute(stmt)
+
+    def get_sole_link_gasto_ids(self, household_id: int, familia_id: int) -> list[int]:
+        """Gastos del hogar donde `familia_id` es el ÚNICO vínculo (S4).
+
+        Si este miembro se va, ¿algún gasto quedaría con CERO vínculos
+        (R1: se borraría el historial compartido del hogar para todos)?
+        Una sola query agrupada por gasto (sin N+1): el gasto aparece solo
+        si TODOS sus vínculos del hogar son de este miembro. Con el
+        constraint UNIQUE(household_id, gasto_id) eso equivale a "este
+        miembro tiene al menos un vínculo", pero la formulación sigue
+        siendo correcta si el dominio permitiera varios vínculos por gasto.
+        """
+        links_de_este_miembro = func.sum(
+            case((SharedExpenseLinkTable.familia_id == familia_id, 1), else_=0)
+        )
+        stmt = (
+            select(SharedExpenseLinkTable.gasto_id)
+            .where(SharedExpenseLinkTable.household_id == household_id)
+            .group_by(SharedExpenseLinkTable.gasto_id)
+            .having(func.count() == links_de_este_miembro)
+            .order_by(SharedExpenseLinkTable.gasto_id)
+        )
+        return self.session.execute(stmt).scalars().all()
 
     def sum_contributions_per_member(
         self,

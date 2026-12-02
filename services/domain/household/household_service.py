@@ -18,6 +18,16 @@ from repositories.household.link_repository import SharedExpenseLinkRepository
 from repositories.household.member_repository import HouseholdMemberRepository
 
 
+class SoleLinkHolderError(ValidationError):
+    """
+    Raised when a member leaves a Household while being the only link-holder
+    of one or more shared expenses (S4 / verifier R1): the leave would delete
+    those links and erase the household's shared-expense history for everyone.
+    """
+
+    pass
+
+
 class HouseholdService:
     def __init__(
         self,
@@ -70,13 +80,28 @@ class HouseholdService:
                     "Debés saldar cuentas antes de salir."
                 )
 
-        if membership.role == "admin":
-            if len(all_members) > 1:
-                raise AdminMustTransferError(
-                    "Sos el único admin pero hay más miembros. "
-                    "Transferí el rol de administrador antes de salir."
-                )
+        if membership.role == "admin" and len(all_members) > 1:
+            raise AdminMustTransferError(
+                "Sos el único admin pero hay más miembros. "
+                "Transferí el rol de administrador antes de salir."
+            )
 
+        # S4 (hallazgo R1 del verificador): si este miembro es el ÚNICO
+        # vínculo de algún gasto compartido, salir borraría ese vínculo y
+        # con él el historial del hogar para todos. Se bloquea ANTES de
+        # cualquier mutación (ni links ni membresías) y en AMBOS caminos
+        # de salida, con una sola query agrupada en el repo (sin N+1).
+        sole_links = self.link_repo.get_sole_link_gasto_ids(household_id, familia_id)
+        if sole_links:
+            gastos = ", ".join(f"#{gasto_id}" for gasto_id in sole_links)
+            raise SoleLinkHolderError(
+                "No podés salir del hogar: seguís siendo el vínculo de "
+                f"{len(sole_links)} gasto(s) compartido(s) ({gastos}). "
+                "Dejalos de compartir primero para no borrar el historial "
+                "del hogar."
+            )
+
+        if membership.role == "admin":
             self.household_repo.set_disbanded(household_id)
             self.member_repo.remove_member(household_id, familia_id)
             self.link_repo.delete_all_for_household(household_id)
