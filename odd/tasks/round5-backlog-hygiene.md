@@ -57,6 +57,8 @@ test_household_balance_* tests still pass.
 - T1, S1: Dead-command doc corrections. Route: gentle-ai-worker. Commit: 71e2e84
 - T2, S2: ruff format + ty annotations on the round-touched files. Route: gentle-ai-worker. Commit: 149f532
 - T3, S3: Historical members by expense date. Route: gentle-ai-worker. Commit: 42dd075
+- T4, S4: Block household leave when it would orphan shared-expense links (verifier R1). Route: gentle-ai-worker. Commit: d5501bc
+- T5, S5: Track docs/ in git (owner reversed the "development only" ignore). Route: gentle-ai-worker. Commit: e1ef0dd
 
 ## Log
 
@@ -80,3 +82,41 @@ comes from the owner decision in L2. Property 15 shaped the pre-all-joins fallba
 all current members). Writer judgment call flagged for owner: expenses predating every member's
 join date split among ALL current members (preserves zero-sum, avoids divide-by-zero). First T3
 launch failed with no report and no edits (harness-level); retry completed.
+## Specs (added by owner decisions 2026-12-01, post-verification)
+
+S4 — Leaving a household must never destroy shared-expense history (verifier finding R1).
+Verifier scenario F: A (joined 01-01) is the SOLE link-holder of a shared expense from 01-15;
+under per-date shares A's net is 0 so A may leave; today `leave_household`
+(household_service.py:82,85) deletes A's links, dropping the expense's link feed 1 -> 0 —
+the household's shared-expense history is erased for everyone. Required behavior: the leave
+is BLOCKED with a clear operator-facing error when the departing member is the sole remaining
+link-holder of any shared expense (the message names the resolution: another member must
+also link the expense, or settle/remove it first). Leaving proceeds normally in every other
+case (no links, or every linked expense has another member linking it). No link deletion may
+happen for a blocked leave.
+
+S5 — docs/ is tracked. Owner decision 2026-12-01: remove the `docs/` line from .gitignore
+(line 87, under "Documentation (development only)") so the project docs travel with the
+repo. The parent (git owner) then stages and commits docs/. The worker only edits
+.gitignore.
+
+## Log (continued)
+
+L5 (independent verifier, 2026-12-01): T1 PASS (zero dead refs; docs/ policy flag),
+T2 PASS (ty 42 <= 55; format-only diffs confirmed), T3 PASS (per-date math, zero-sum 2-member
+exact, no N+1 — 8 SELECTs over 20 expenses; leave guard airtight). Findings: R1 (RISK, see
+S4), R2 (3+ member rounding drift -1E-26, pre-existing character), R3 (T3 added 7 ty
+diagnostics, total 42 <= 55 holds).
+L6 (owner decisions, 2026-12-01): R1 -> fix now (S4); docs/ -> track it (S5); push round 5
+after both land.
+L7 (T4 execution, 2026-12-01): worker stopped pre-edit with an honest blocker — test (ii)
+("two members both link the same expense") is unconstructible: shared_expense_links enforces
+UNIQUE(household_id, gasto_id) (uq_household_gasto_link, migration 017:47) and owner-only
+linking (design.md:158), so an expense can never have two link-holders. Parent decision:
+Option A — adapt (ii) to the constructible equivalent (leave succeeds when the member holds
+no links even if another member links a different expense); no schema change. Consequence
+recorded: the guard is exactly "holds >=1 link" — a member with any linked shared expense
+must consciously un-share before leaving (message names count, ids, and the resolution).
+SoleLinkHolderError(ValidationError) defined in household_service.py (models/errors.py
+outside surfaces). First T4 launch also failed harness-level (no report, no edits); retry
+delivered the blocker above; continuation completed the work.
