@@ -114,6 +114,14 @@ async def main(page: ft.Page):
         page.run_task(exchange_rate_scheduler)
         logger.info("[EXCHANGE_RATE] Scheduler de cotización iniciado")
 
+        # Iniciar scheduler de noticias financieras curadas en background
+        from services.infrastructure.financial_news_scheduler import (
+            financial_news_scheduler,
+        )
+
+        page.run_task(financial_news_scheduler)
+        logger.info("[FINANCIAL_NEWS] Scheduler de noticias financieras iniciado")
+
         # Iniciar cleanup de sesiones abandonadas (evita memory leak)
         from core.session import cleanup_expired_sessions
 

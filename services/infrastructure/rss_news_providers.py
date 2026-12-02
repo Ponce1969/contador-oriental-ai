@@ -138,6 +138,7 @@ def parse_youtube_atom_feed(
     xml_content: str,
     source_name: str,
     limit: int = 10,
+    source_type: NewsSourceType = NewsSourceType.CREATOR,
 ) -> Result[list[RawNewsItem], AppError]:
     """Parse a YouTube channel's official Atom feed into RawNewsItem entries."""
     if limit <= 0:
@@ -181,7 +182,7 @@ def parse_youtube_atom_feed(
         item = _build_raw_item(
             external_id=external_id,
             source_name=source_name,
-            source_type=NewsSourceType.CREATOR,
+            source_type=source_type,
             title=title,
             summary=summary,
             url=url,
@@ -366,6 +367,7 @@ class YouTubeRssProvider(_BaseHttpFeedProvider):
             xml_content=xml_result.unwrap(),
             source_name=source.name,
             limit=limit,
+            source_type=source.source_type,
         )
 
 
@@ -380,8 +382,16 @@ class OfficialRssProvider(_BaseHttpFeedProvider):
         xml_result = await self._fetch_xml(source.feed_url)
         if xml_result.is_err():
             return Err(xml_result.unwrap_err())
+        xml_content = xml_result.unwrap()
+        if "youtube.com/feeds/videos.xml" in source.feed_url.lower():
+            return parse_youtube_atom_feed(
+                xml_content=xml_content,
+                source_name=source.name,
+                limit=limit,
+                source_type=source.source_type,
+            )
         return parse_rss_or_atom_feed(
-            xml_content=xml_result.unwrap(),
+            xml_content=xml_content,
             source_name=source.name,
             source_type=source.source_type,
             limit=limit,

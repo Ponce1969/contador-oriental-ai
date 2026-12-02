@@ -153,3 +153,67 @@ def test_banner_dismiss_current_invokes_callback_and_hides_when_empty() -> None:
     assert banner.visible is False
     assert banner.current_brief is None
     assert banner.content is None
+
+
+def test_banner_compact_mobile_pill_renders_count_and_opens_all_view() -> None:
+    opened_all = []
+    single = [
+        _make_brief(
+            brief_id=1,
+            category=FinancialNewsCategory.PATENTE,
+            headline="Aviso 1",
+        )
+    ]
+    multiple = [
+        _make_brief(
+            brief_id=1,
+            category=FinancialNewsCategory.PATENTE,
+            headline="Aviso 1",
+        ),
+        _make_brief(
+            brief_id=2,
+            category=FinancialNewsCategory.DOLAR,
+            headline="Aviso 2",
+        ),
+    ]
+
+    pill = FinancialNewsBanner(
+        briefs=single,
+        compact_mobile=True,
+        on_open_all=lambda: opened_all.append("clicked"),
+    )
+    assert pill.visible is True
+    assert pill.mobile_pill_text is not None
+    assert pill.mobile_pill_text.value == "1 novedad financiera"
+    assert pill.official_button is None
+    assert pill.on_click is not None
+    pill.on_click(None)
+    assert opened_all == ["clicked"]
+
+    pill.set_briefs(multiple)
+    assert pill.mobile_pill_text is not None
+    assert pill.mobile_pill_text.value == "2 novedades financieras"
+
+    pill.set_briefs([])
+    assert pill.visible is False
+    assert pill.content is None
+
+
+def test_banner_desktop_includes_view_all_button_when_callback_provided() -> None:
+    opened_all = []
+    banner = FinancialNewsBanner(
+        briefs=[
+            _make_brief(
+                brief_id=1,
+                category=FinancialNewsCategory.PATENTE,
+                headline="Aviso 1",
+            )
+        ],
+        compact_mobile=False,
+        on_open_all=lambda: opened_all.append("all"),
+    )
+
+    assert banner.view_all_button is not None
+    assert banner.view_all_button.on_click is not None
+    banner.view_all_button.on_click(None)
+    assert opened_all == ["all"]

@@ -57,6 +57,14 @@ class FinancialNewsRepository:
             expires_at=row.expires_at,
         )
 
+    def count_sources(self) -> Result[int, DatabaseError]:
+        """Return total count of configured sources (active and inactive)."""
+        try:
+            count = self.session.query(NewsSourceTable).count()
+            return Ok(count)
+        except SQLAlchemyError as exc:
+            return Err(DatabaseError(f"Error counting news sources: {exc}"))
+
     def list_active_sources(self) -> Result[list[NewsSource], DatabaseError]:
         """Return all active configured news/creator sources."""
         try:

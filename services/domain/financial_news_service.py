@@ -14,6 +14,7 @@ from models.financial_news_model import (
     FinancialBrief,
     FinancialNewsCategory,
     IngestionSummary,
+    NewsSource,
     NewsSourceType,
     RawNewsItem,
     normalize_utc_naive,
@@ -54,6 +55,9 @@ _CATEGORY_KEYWORDS: tuple[tuple[FinancialNewsCategory, tuple[str, ...]], ...] = 
             "unidad indexada",
             "brou",
             "usd",
+            "inflacion",
+            "ipc",
+            "real",
         ),
     ),
     (
@@ -69,11 +73,52 @@ _CATEGORY_KEYWORDS: tuple[tuple[FinancialNewsCategory, tuple[str, ...]], ...] = 
             "consejo de salarios",
             "laudo",
             "vacacional",
+            "jubilacion",
+            "previsional",
+            "afap",
+            "pension",
         ),
     ),
     (
         FinancialNewsCategory.AHORRO,
-        ("ahorro", "plazo fijo", "letras de regulacion", "lrm", "inversion", "fondo"),
+        (
+            "ahorro",
+            "plazo fijo",
+            "letras de regulacion",
+            "lrm",
+            "inversion",
+            "fondo",
+            "invertir",
+            "inversor",
+            "bono",
+            "cedear",
+        ),
+    ),
+)
+
+_CEREMONIAL_OFFICIAL_KEYWORDS: tuple[str, ...] = (
+    "aniversario",
+    "conferencia anual",
+    "palabras del ministro",
+    "acto protocolar",
+    "saludo institucional",
+)
+
+DEFAULT_CURATED_NEWS_SOURCES: tuple[NewsSource, ...] = (
+    NewsSource(
+        name="MEF Uruguay",
+        source_type=NewsSourceType.OFFICIAL,
+        feed_url="https://www.youtube.com/feeds/videos.xml?channel_id=UCu6vr8WRDa_4vxKeZZS7sxg",
+    ),
+    NewsSource(
+        name="Neurona News",
+        source_type=NewsSourceType.CREATOR,
+        feed_url="https://www.youtube.com/feeds/videos.xml?channel_id=UCE6qFi3uDmbxTJqQutMdfLw",
+    ),
+    NewsSource(
+        name="Gastón Pérez - Finanzas Personales",
+        source_type=NewsSourceType.CREATOR,
+        feed_url="https://www.youtube.com/feeds/videos.xml?channel_id=UC7e0Vos7HfCaq257UBc6f6g",
     ),
 )
 
@@ -145,12 +190,17 @@ def is_relevant_financial_item(
     summary: str,
     source_type: NewsSourceType,
 ) -> bool:
-    """Filter creator feeds so off-topic videos do not enter the accounting banner."""
-    if source_type == NewsSourceType.OFFICIAL:
-        return True
-    if categorize_news_item(title, summary) != FinancialNewsCategory.GENERAL:
-        return True
+    """Filter feeds so ceremonial or off-topic items stay out of the banner."""
+    category = categorize_news_item(title, summary)
     combined = _normalize_text(f"{title} {summary}")
+    if source_type == NewsSourceType.OFFICIAL:
+        if category == FinancialNewsCategory.GENERAL and any(
+            _contains_keyword(combined, kw) for kw in _CEREMONIAL_OFFICIAL_KEYWORDS
+        ):
+            return False
+        return True
+    if category != FinancialNewsCategory.GENERAL:
+        return True
     return any(_contains_keyword(combined, kw) for kw in _GENERAL_FINANCE_KEYWORDS)
 
 
@@ -178,6 +228,22 @@ class FinancialNewsService:
         self._providers = providers
         self._ttl_days = ttl_days
         self._link_window_days = link_window_days
+
+    def ensure_default_sources(self) -> Result[int, AppError]:
+        """Seed curated default sources when the news_sources table is empty."""
+        count_res = self._repository.count_sources()
+        if count_res.is_err():
+            return Err(count_res.unwrap_err())
+        if count_res.unwrap() > 0:
+            return Ok(0)
+
+        seeded = 0
+        for source in DEFAULT_CURATED_NEWS_SOURCES:
+            upsert_res = self._repository.upsert_source(source)
+            if upsert_res.is_err():
+                return Err(upsert_res.unwrap_err())
+            seeded += 1
+        return Ok(seeded)
 
     async def sync_all_sources(
         self,

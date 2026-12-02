@@ -30,6 +30,12 @@ async def update_financial_news() -> None:
         with get_db_session() as session:
             repo = FinancialNewsRepository(session)
             service = FinancialNewsService(repository=repo, providers=providers)
+            seed_res = service.ensure_default_sources()
+            if seed_res.is_err():
+                logger.warning(
+                    "[FINANCIAL_NEWS] Error seeding default sources: %s",
+                    seed_res.unwrap_err().message,
+                )
             result = await service.sync_all_sources()
             if result.is_err():
                 logger.warning(

@@ -14,6 +14,7 @@ from constants.responsive import Responsive
 from controllers.exchange_rate_controller import ExchangeRateController
 from controllers.expense_controller import ExpenseController
 from controllers.family_member_controller import FamilyMemberController
+from controllers.financial_news_controller import FinancialNewsController
 from controllers.history_controller import HistoryController
 from controllers.income_controller import IncomeController
 from controllers.installment_controller import InstallmentController
@@ -22,6 +23,7 @@ from core.session import SessionManager
 from core.state import AppState
 from services.infrastructure.formatters import format_pesos
 from views.components.benefits_projection_card import BenefitsProjectionCard
+from views.components.financial_news_banner import FinancialNewsBanner
 from views.components.month_selector import MonthSelector
 from views.components.summary_renderer import SummaryRenderer
 from views.layouts.main_layout import MainLayout
@@ -62,6 +64,7 @@ class DashboardView:
 
         # Obtener familia_id de la sesión
         familia_id = SessionManager.get_familia_id(page)
+        self._familia_id: int | None = familia_id
 
         # Controllers
         self.income_controller = IncomeController(familia_id=familia_id)
@@ -70,6 +73,7 @@ class DashboardView:
         self.history_controller = HistoryController(familia_id=familia_id)
         self.member_controller = FamilyMemberController(familia_id=familia_id)
         self.labor_controller = LaborController(familia_id=familia_id)
+        self.financial_news_controller = FinancialNewsController()
 
         # Proyección de beneficios laborales
         self.benefits_card = BenefitsProjectionCard(
@@ -268,6 +272,7 @@ class DashboardView:
                 ),
                 self.month_selector,
                 self._build_history_hook(year, month),
+                self._build_financial_news_section(is_mobile),
                 ft.Divider(),
                 # Tarjetas de Balance por moneda
                 ft.ResponsiveRow(
@@ -803,4 +808,23 @@ class DashboardView:
             icon_color=ft.Colors.PURPLE_700,
             shape=ft.RoundedRectangleBorder(radius=10),
             collapsed_shape=ft.RoundedRectangleBorder(radius=10),
+        )
+
+    def _build_financial_news_section(self, is_mobile: bool) -> ft.Control:
+        """Build responsive financial news banner (pill on mobile, card on desktop)."""
+        familia_id = getattr(self, "_familia_id", None)
+        if familia_id is None:
+            return FinancialNewsBanner(briefs=[], compact_mobile=is_mobile)
+        briefs = self.financial_news_controller.get_active_briefs(
+            familia_id=familia_id,
+            limit=3,
+        )
+        return FinancialNewsBanner(
+            briefs=briefs,
+            compact_mobile=is_mobile,
+            on_dismiss=lambda brief_id: self.financial_news_controller.dismiss_brief(
+                familia_id,
+                brief_id,
+            ),
+            on_open_all=lambda: self.router.navigate("/noticias"),
         )

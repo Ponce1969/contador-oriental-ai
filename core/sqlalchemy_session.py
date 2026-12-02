@@ -22,6 +22,11 @@ def create_tables() -> None:
 
     from database.base import Base
     from database.engine import engine
+    from database.financial_news_tables import (  # noqa: F401
+        FamilyBriefDismissalTable,
+        FinancialBriefTable,
+        NewsSourceTable,
+    )
     from database.tables import (  # noqa: F401
         ExpenseTable,
         FamilyMemberTable,

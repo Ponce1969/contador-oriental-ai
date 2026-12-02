@@ -163,6 +163,21 @@ def test_financial_brief_validation_enforces_attribution_urls_and_window() -> No
             "Opciones de ahorro en UI.",
             FinancialNewsCategory.AHORRO,
         ),
+        (
+            "¿Te va a alcanzar con tu jubilación?",
+            "Análisis del sistema previsional y AFAP.",
+            FinancialNewsCategory.SALARIOS,
+        ),
+        (
+            "En qué invertir desde Uruguay",
+            "Estrategias de inversión para principiantes.",
+            FinancialNewsCategory.AHORRO,
+        ),
+        (
+            "Dólar a 41, inflación al 5% y tasa BCU",
+            "Impacto en precios locales.",
+            FinancialNewsCategory.DOLAR,
+        ),
     ],
 )
 def test_categorize_news_item_matches_uruguayan_domains(
@@ -194,6 +209,22 @@ def test_relevance_filter_skips_offtopic_creator_videos_but_keeps_official() -> 
         is_relevant_financial_item(
             "Comunicado institucional de cierre anual",
             "",
+            NewsSourceType.OFFICIAL,
+        )
+        is True
+    )
+    assert (
+        is_relevant_financial_item(
+            "Palabras del ministro en el 30 aniversario de Uruguay XXI",
+            "Acto protocolar institucional.",
+            NewsSourceType.OFFICIAL,
+        )
+        is False
+    )
+    assert (
+        is_relevant_financial_item(
+            "Patrones oscuros en el comercio electrónico",
+            "Recomendaciones oficiales para consumidores.",
             NewsSourceType.OFFICIAL,
         )
         is True
@@ -459,3 +490,28 @@ async def test_sync_continues_when_one_source_fails(sqlite_session: Session) -> 
     assert summary.sources_failed == 1
     assert summary.sources_processed == 1
     assert summary.briefs_created == 1
+
+
+def test_ensure_default_sources_seeds_once_and_preserves_existing_state(
+    sqlite_session: Session,
+) -> None:
+    repo = FinancialNewsRepository(sqlite_session)
+    service = FinancialNewsService(repository=repo, providers={})
+
+    first_seed = service.ensure_default_sources()
+    sqlite_session.commit()
+    assert first_seed.is_ok()
+    assert first_seed.unwrap() == 3
+    assert sqlite_session.query(NewsSourceTable).count() == 3
+
+    # Deactivate one source and verify re-running does not overwrite or duplicate
+    first_source = sqlite_session.query(NewsSourceTable).first()
+    assert first_source is not None
+    first_source.active = False
+    sqlite_session.commit()
+
+    second_seed = service.ensure_default_sources()
+    assert second_seed.is_ok()
+    assert second_seed.unwrap() == 0
+    assert sqlite_session.query(NewsSourceTable).count() == 3
+    assert len(repo.list_active_sources().unwrap()) == 2

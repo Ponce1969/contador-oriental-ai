@@ -236,3 +236,42 @@ async def test_official_provider_returns_err_on_http_error_and_timeout() -> None
     assert "503" in http_res.unwrap_err().message
     assert timeout_res.is_err()
     assert "Timeout" in timeout_res.unwrap_err().message
+
+
+@pytest.mark.asyncio
+async def test_official_provider_parses_official_youtube_feed_preserving_type() -> None:
+    xml_body = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015"
+          xmlns:media="http://search.yahoo.com/mrss/"
+          xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <yt:videoId>mef12345678</yt:videoId>
+        <title>Medidas tributarias para familias</title>
+        <link rel="alternate" href="https://www.youtube.com/watch?v=mef12345678"/>
+        <published>2026-12-01T14:00:00Z</published>
+        <media:group>
+          <media:description>Comunicado oficial del MEF sobre IRPF.</media:description>
+        </media:group>
+      </entry>
+    </feed>
+    """
+    provider = OfficialRssProvider(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, text=xml_body))
+    )
+    source = NewsSource(
+        name="MEF Uruguay",
+        source_type=NewsSourceType.OFFICIAL,
+        feed_url=(
+            "https://www.youtube.com/feeds/videos.xml"
+            "?channel_id=UCu6vr8WRDa_4vxKeZZS7sxg"
+        ),
+    )
+
+    result = await provider.fetch_items(source, limit=5)
+
+    assert result.is_ok()
+    items = result.unwrap()
+    assert len(items) == 1
+    assert items[0].external_id == "yt:mef12345678"
+    assert items[0].source_type == NewsSourceType.OFFICIAL
+    assert items[0].summary == "Comunicado oficial del MEF sobre IRPF."

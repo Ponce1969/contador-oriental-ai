@@ -9,7 +9,7 @@ import flet as ft
 
 from models.financial_news_model import FinancialBrief, FinancialNewsCategory
 
-_CATEGORY_LABELS: dict[FinancialNewsCategory, str] = {
+CATEGORY_LABELS: dict[FinancialNewsCategory, str] = {
     FinancialNewsCategory.PATENTE: "PATENTE",
     FinancialNewsCategory.IMPUESTOS: "IMPUESTOS",
     FinancialNewsCategory.DOLAR: "DÓLAR / BCU",
@@ -20,28 +20,41 @@ _CATEGORY_LABELS: dict[FinancialNewsCategory, str] = {
 }
 
 
+def launch_external_url(page: ft.Page | None, url: str) -> None:
+    """Safely launch an external URL from sync or async Flet page APIs."""
+    if page is None:
+        return
+    if inspect.iscoroutinefunction(page.launch_url) and hasattr(page, "run_task"):
+        page.run_task(page.launch_url, url)
+    else:
+        page.launch_url(url)
+
+
 class FinancialNewsBanner(ft.Container):
-    """Compact financial news banner showing official data and creator attribution."""
+    """Responsive financial news banner (pill on mobile, full card on desktop)."""
 
     def __init__(
         self,
         briefs: list[FinancialBrief] | None = None,
         on_dismiss: Callable[[int], None] | None = None,
         on_open_url: Callable[[str], None] | None = None,
+        compact_mobile: bool = False,
+        on_open_all: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._briefs: list[FinancialBrief] = list(briefs or [])
         self._index: int = 0
         self._on_dismiss = on_dismiss
         self._on_open_url = on_open_url
+        self._compact_mobile = compact_mobile
+        self._on_open_all = on_open_all
 
         self.bgcolor = ft.Colors.BLUE_50
         self.border = ft.Border.all(1, ft.Colors.BLUE_200)
-        self.border_radius = 12
-        self.padding = 14
 
         self.official_button: ft.TextButton | None = None
         self.creator_button: ft.TextButton | None = None
+        self.view_all_button: ft.TextButton | None = None
         self.prev_button: ft.IconButton | None = None
         self.next_button: ft.IconButton | None = None
         self.dismiss_button: ft.IconButton | None = None
@@ -49,6 +62,7 @@ class FinancialNewsBanner(ft.Container):
         self.headline_text: ft.Text | None = None
         self.impact_text: ft.Text | None = None
         self.category_badge_text: ft.Text | None = None
+        self.mobile_pill_text: ft.Text | None = None
 
         self._render()
 
@@ -105,17 +119,16 @@ class FinancialNewsBanner(ft.Container):
             page = self.page
         except RuntimeError:
             return
-        if page is None:
-            return
-        if inspect.iscoroutinefunction(page.launch_url) and hasattr(page, "run_task"):
-            page.run_task(page.launch_url, url)
-        else:
-            page.launch_url(url)
+        launch_external_url(page, url)
 
-    def _render(self) -> None:
-        brief = self.current_brief
+    def _handle_open_all(self, _e: ft.ControlEvent | None = None) -> None:
+        if self._on_open_all is not None:
+            self._on_open_all()
+
+    def _reset_control_refs(self) -> None:
         self.official_button = None
         self.creator_button = None
+        self.view_all_button = None
         self.prev_button = None
         self.next_button = None
         self.dismiss_button = None
@@ -123,14 +136,68 @@ class FinancialNewsBanner(ft.Container):
         self.headline_text = None
         self.impact_text = None
         self.category_badge_text = None
+        self.mobile_pill_text = None
+
+    def _render(self) -> None:
+        self._reset_control_refs()
+        brief = self.current_brief
 
         if brief is None:
             self.visible = False
             self.content = None
+            self.on_click = None
             return
 
         self.visible = True
-        category_label = _CATEGORY_LABELS.get(brief.category, "FINANZAS UY")
+
+        if self._compact_mobile:
+            self._render_mobile_pill()
+            return
+
+        self._render_desktop_card(brief)
+
+    def _render_mobile_pill(self) -> None:
+        count = len(self._briefs)
+        label = (
+            "1 novedad financiera" if count == 1 else f"{count} novedades financieras"
+        )
+        self.border_radius = 20
+        self.padding = ft.Padding.symmetric(horizontal=12, vertical=6)
+        self.on_click = self._handle_open_all
+
+        self.mobile_pill_text = ft.Text(
+            label,
+            size=12,
+            weight=ft.FontWeight.W_600,
+            color=ft.Colors.BLUE_900,
+            expand=True,
+        )
+        self.content = ft.Row(
+            controls=[
+                ft.Icon(
+                    ft.Icons.CAMPAIGN_OUTLINED,
+                    size=16,
+                    color=ft.Colors.BLUE_800,
+                ),
+                self.mobile_pill_text,
+                ft.Text(
+                    "Ver →",
+                    size=12,
+                    weight=ft.FontWeight.BOLD,
+                    color=ft.Colors.BLUE_700,
+                ),
+            ],
+            spacing=8,
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+    def _render_desktop_card(self, brief: FinancialBrief) -> None:
+        self.border_radius = 12
+        self.padding = 14
+        self.on_click = None
+
+        category_label = CATEGORY_LABELS.get(brief.category, "FINANZAS UY")
 
         self.category_badge_text = ft.Text(
             category_label,
@@ -233,6 +300,20 @@ class FinancialNewsBanner(ft.Container):
                 ),
             )
             link_controls.append(self.creator_button)
+
+        if self._on_open_all is not None:
+            self.view_all_button = ft.TextButton(
+                content=ft.Text(
+                    "Ver todas",
+                    size=11.5,
+                    weight=ft.FontWeight.W_500,
+                ),
+                on_click=self._handle_open_all,
+                style=ft.ButtonStyle(
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4)
+                ),
+            )
+            link_controls.append(self.view_all_button)
 
         actions_row = ft.Row(
             controls=link_controls,

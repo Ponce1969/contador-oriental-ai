@@ -134,6 +134,14 @@ ROUTES = [
         "show_in_bottom": True,
     },
     {
+        "path": "/noticias",
+        "view": "views.pages.financial_news_view.FinancialNewsView",
+        "label": "📰 Noticias Financieras",
+        "icon": ft.Icons.NEWSPAPER,
+        "show_in_top": True,
+        "show_in_bottom": False,
+    },
+    {
         "path": "/shopping",
         "view": "views.pages.shopping_view.ShoppingView",
         "label": "Shopping (legacy)",
