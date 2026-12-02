@@ -1,0 +1,258 @@
+"""Dashboard banner component for Uruguayan financial news with clear attribution."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable
+
+import flet as ft
+
+from models.financial_news_model import FinancialBrief, FinancialNewsCategory
+
+_CATEGORY_LABELS: dict[FinancialNewsCategory, str] = {
+    FinancialNewsCategory.PATENTE: "PATENTE",
+    FinancialNewsCategory.IMPUESTOS: "IMPUESTOS",
+    FinancialNewsCategory.DOLAR: "DÓLAR / BCU",
+    FinancialNewsCategory.TARIFAS: "TARIFAS",
+    FinancialNewsCategory.AHORRO: "AHORRO",
+    FinancialNewsCategory.SALARIOS: "SALARIOS",
+    FinancialNewsCategory.GENERAL: "FINANZAS UY",
+}
+
+
+class FinancialNewsBanner(ft.Container):
+    """Compact financial news banner showing official data and creator attribution."""
+
+    def __init__(
+        self,
+        briefs: list[FinancialBrief] | None = None,
+        on_dismiss: Callable[[int], None] | None = None,
+        on_open_url: Callable[[str], None] | None = None,
+    ) -> None:
+        super().__init__()
+        self._briefs: list[FinancialBrief] = list(briefs or [])
+        self._index: int = 0
+        self._on_dismiss = on_dismiss
+        self._on_open_url = on_open_url
+
+        self.bgcolor = ft.Colors.BLUE_50
+        self.border = ft.Border.all(1, ft.Colors.BLUE_200)
+        self.border_radius = 12
+        self.padding = 14
+
+        self.official_button: ft.TextButton | None = None
+        self.creator_button: ft.TextButton | None = None
+        self.prev_button: ft.IconButton | None = None
+        self.next_button: ft.IconButton | None = None
+        self.dismiss_button: ft.IconButton | None = None
+        self.counter_text: ft.Text | None = None
+        self.headline_text: ft.Text | None = None
+        self.impact_text: ft.Text | None = None
+        self.category_badge_text: ft.Text | None = None
+
+        self._render()
+
+    @property
+    def current_brief(self) -> FinancialBrief | None:
+        """Return the currently displayed brief, or None if the list is empty."""
+        if not self._briefs or self._index >= len(self._briefs):
+            return None
+        return self._briefs[self._index]
+
+    def set_briefs(self, briefs: list[FinancialBrief]) -> None:
+        """Replace displayed briefs and reset cursor to the first item."""
+        self._briefs = list(briefs)
+        self._index = 0
+        self._render()
+        self._safe_update()
+
+    def next_brief(self, _e: ft.ControlEvent | None = None) -> None:
+        """Advance to the next brief, wrapping around at the end."""
+        if len(self._briefs) <= 1:
+            return
+        self._index = (self._index + 1) % len(self._briefs)
+        self._render()
+        self._safe_update()
+
+    def prev_brief(self, _e: ft.ControlEvent | None = None) -> None:
+        """Move to the previous brief, wrapping around at the beginning."""
+        if len(self._briefs) <= 1:
+            return
+        self._index = (self._index - 1) % len(self._briefs)
+        self._render()
+        self._safe_update()
+
+    def dismiss_current(self, _e: ft.ControlEvent | None = None) -> None:
+        """Dismiss the current brief, notify caller, and advance or hide banner."""
+        brief = self.current_brief
+        if brief is None:
+            return
+        if self._on_dismiss is not None and brief.id is not None:
+            self._on_dismiss(brief.id)
+
+        del self._briefs[self._index]
+        if self._index >= len(self._briefs):
+            self._index = 0
+        self._render()
+        self._safe_update()
+
+    def open_url(self, url: str) -> None:
+        """Open an attribution URL via injected handler or Flet page launcher."""
+        if self._on_open_url is not None:
+            self._on_open_url(url)
+            return
+        try:
+            page = self.page
+        except RuntimeError:
+            return
+        if page is None:
+            return
+        if inspect.iscoroutinefunction(page.launch_url) and hasattr(page, "run_task"):
+            page.run_task(page.launch_url, url)
+        else:
+            page.launch_url(url)
+
+    def _render(self) -> None:
+        brief = self.current_brief
+        self.official_button = None
+        self.creator_button = None
+        self.prev_button = None
+        self.next_button = None
+        self.dismiss_button = None
+        self.counter_text = None
+        self.headline_text = None
+        self.impact_text = None
+        self.category_badge_text = None
+
+        if brief is None:
+            self.visible = False
+            self.content = None
+            return
+
+        self.visible = True
+        category_label = _CATEGORY_LABELS.get(brief.category, "FINANZAS UY")
+
+        self.category_badge_text = ft.Text(
+            category_label,
+            size=10,
+            weight=ft.FontWeight.BOLD,
+            color=ft.Colors.BLUE_900,
+        )
+        badge = ft.Container(
+            content=self.category_badge_text,
+            bgcolor=ft.Colors.BLUE_100,
+            border_radius=6,
+            padding=ft.Padding.symmetric(horizontal=8, vertical=3),
+        )
+
+        self.dismiss_button = ft.IconButton(
+            icon=ft.Icons.CLOSE,
+            icon_size=16,
+            tooltip="Ocultar aviso",
+            icon_color=ft.Colors.BLUE_GREY_600,
+            on_click=self.dismiss_current,
+        )
+
+        top_controls: list[ft.Control] = [
+            ft.Icon(ft.Icons.CAMPAIGN_OUTLINED, size=18, color=ft.Colors.BLUE_800),
+            badge,
+        ]
+
+        if len(self._briefs) > 1:
+            self.prev_button = ft.IconButton(
+                icon=ft.Icons.CHEVRON_LEFT,
+                icon_size=18,
+                tooltip="Aviso anterior",
+                on_click=self.prev_brief,
+            )
+            self.counter_text = ft.Text(
+                f"{self._index + 1} / {len(self._briefs)}",
+                size=11,
+                color=ft.Colors.BLUE_GREY_700,
+            )
+            self.next_button = ft.IconButton(
+                icon=ft.Icons.CHEVRON_RIGHT,
+                icon_size=18,
+                tooltip="Siguiente aviso",
+                on_click=self.next_brief,
+            )
+            top_controls.extend([self.prev_button, self.counter_text, self.next_button])
+
+        top_controls.append(self.dismiss_button)
+
+        header_row = ft.Row(
+            controls=[
+                ft.Row(controls=top_controls[:2], spacing=6),
+                ft.Row(controls=top_controls[2:], spacing=2),
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+        self.headline_text = ft.Text(
+            brief.headline,
+            size=13.5,
+            weight=ft.FontWeight.BOLD,
+            color=ft.Colors.BLUE_GREY_900,
+        )
+        self.impact_text = ft.Text(
+            brief.impact_line,
+            size=12,
+            color=ft.Colors.BLUE_GREY_800,
+        )
+
+        link_controls: list[ft.Control] = []
+        if brief.official_url and brief.official_source_name:
+            official_url = brief.official_url
+            self.official_button = ft.TextButton(
+                content=ft.Text(
+                    f"Fuente: {brief.official_source_name}",
+                    size=11.5,
+                    weight=ft.FontWeight.W_600,
+                ),
+                icon=ft.Icons.OPEN_IN_NEW,
+                on_click=lambda _e, target=official_url: self.open_url(target),
+                style=ft.ButtonStyle(
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4)
+                ),
+            )
+            link_controls.append(self.official_button)
+
+        if brief.creator_video_url and brief.creator_name:
+            creator_url = brief.creator_video_url
+            self.creator_button = ft.TextButton(
+                content=ft.Text(
+                    f"Ver análisis de {brief.creator_name} en YouTube",
+                    size=11.5,
+                    weight=ft.FontWeight.W_600,
+                ),
+                icon=ft.Icons.PLAY_CIRCLE_OUTLINE,
+                on_click=lambda _e, target=creator_url: self.open_url(target),
+                style=ft.ButtonStyle(
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4)
+                ),
+            )
+            link_controls.append(self.creator_button)
+
+        actions_row = ft.Row(
+            controls=link_controls,
+            spacing=8,
+            wrap=True,
+        )
+
+        self.content = ft.Column(
+            controls=[
+                header_row,
+                self.headline_text,
+                self.impact_text,
+                actions_row,
+            ],
+            spacing=6,
+        )
+
+    def _safe_update(self) -> None:
+        try:
+            if self.page:
+                self.page.update()
+        except (RuntimeError, AttributeError):
+            pass
