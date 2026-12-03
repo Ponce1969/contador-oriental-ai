@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 import flet as ft
 from result import Err, Ok
@@ -36,6 +37,21 @@ from views.components.month_selector import MonthSelector
 from views.layouts.main_layout import MainLayout
 
 logger = get_logger("ExpensesView")
+
+
+def _texto_estado_cuota(
+    estado: str,
+    fecha_pago: date | None,
+    fecha_vencimiento: date,
+) -> str:
+    """Mostrar el estado declarado sin inferir un pago por la fecha de vencimiento."""
+    if estado == "PAGADA":
+        if fecha_pago is None:
+            return "La marcaste pagada"
+        return f"La marcaste pagada el {fecha_pago.strftime('%d/%m/%Y')}"
+    if estado == "VENCIDA_SIN_CONFIRMAR":
+        return "Vencida — ¿la pagaste?"
+    return f"Pendiente — vence el {fecha_vencimiento.strftime('%d/%m/%Y')}"
 
 
 class ExpensesView:
@@ -869,6 +885,16 @@ class ExpensesView:
             self.month_selector.month,
             entorno=self.entorno,
         )
+        estados_cuotas: dict[tuple[int, int], dict[str, Any]] = {}
+        if any(expense.es_cuota for expense in expenses):
+            resumen_cuotas = self.installment_controller.obtener_resumen_mes(
+                self.month_selector.year, self.month_selector.month
+            )
+            for item in resumen_cuotas.get("items", []):
+                purchase_id = getattr(item.get("purchase"), "id", None)
+                numero_cuota = item.get("numero_cuota")
+                if purchase_id is not None and numero_cuota is not None:
+                    estados_cuotas[(purchase_id, numero_cuota)] = item
 
         # Filtro de búsqueda en tiempo real
         query = (self.search_input.value or "").strip().lower()
@@ -901,6 +927,48 @@ class ExpensesView:
                 subcat_part = (
                     f" • {expense.subcategoria}" if expense.subcategoria else ""
                 )
+                cuota_estado_texto = ""
+                cuota_estado_color = ft.Colors.GREY_700
+                cuota_estado_bg = ft.Colors.GREY_100
+                if expense.es_cuota:
+                    estado_item = estados_cuotas.get(
+                        (expense.installment_purchase_id, expense.installment_number)
+                    )
+                    fecha_vencimiento = (
+                        estado_item.get("fecha_vencimiento")
+                        if estado_item is not None
+                        else expense.fecha
+                    )
+                    estado = (
+                        estado_item.get("estado") if estado_item is not None else None
+                    )
+                    if estado not in {
+                        "PAGADA",
+                        "VENCIDA_SIN_CONFIRMAR",
+                        "PENDIENTE",
+                    }:
+                        estado = (
+                            "VENCIDA_SIN_CONFIRMAR"
+                            if fecha_vencimiento <= date.today()
+                            else "PENDIENTE"
+                        )
+                    fecha_pago = (
+                        estado_item.get("fecha_pago")
+                        if estado_item is not None
+                        else None
+                    )
+                    cuota_estado_texto = _texto_estado_cuota(
+                        estado, fecha_pago, fecha_vencimiento
+                    )
+                    if estado == "PAGADA":
+                        cuota_estado_color = ft.Colors.GREEN_800
+                        cuota_estado_bg = ft.Colors.GREEN_50
+                    elif estado == "VENCIDA_SIN_CONFIRMAR":
+                        cuota_estado_color = ft.Colors.RED_800
+                        cuota_estado_bg = ft.Colors.RED_50
+                    else:
+                        cuota_estado_color = ft.Colors.AMBER_900
+                        cuota_estado_bg = ft.Colors.AMBER_50
                 self.expenses_column.controls.append(
                     ft.Container(
                         content=ft.ResponsiveRow(
@@ -935,24 +1003,12 @@ class ExpensesView:
                                             [
                                                 ft.Container(
                                                     content=ft.Text(
-                                                        value=(
-                                                            "⏳ Pendiente (futura)"
-                                                            if expense.esta_pendiente
-                                                            else "✅ Pagada"
-                                                        ),
+                                                        value=cuota_estado_texto,
                                                         size=10,
                                                         weight=ft.FontWeight.W_600,
-                                                        color=(
-                                                            ft.Colors.AMBER_900
-                                                            if expense.esta_pendiente
-                                                            else ft.Colors.GREEN_800
-                                                        ),
+                                                        color=cuota_estado_color,
                                                     ),
-                                                    bgcolor=(
-                                                        ft.Colors.AMBER_50
-                                                        if expense.esta_pendiente
-                                                        else ft.Colors.GREEN_50
-                                                    ),
+                                                    bgcolor=cuota_estado_bg,
                                                     padding=ft.Padding.symmetric(
                                                         horizontal=6, vertical=2
                                                     ),

@@ -5,6 +5,7 @@ Diseño claro y cálido, alineado con el resto de la app.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 
@@ -17,6 +18,7 @@ from controllers.savings_goal_controller import SavingsGoalController
 from core.session import SessionManager
 from core.state import AppState
 from services.infrastructure.formatters import format_pesos
+from views.components.date_picker_manager import DatePickerManager
 from views.components.savings_goals_card import SavingsGoalsCard
 from views.layouts.main_layout import MainLayout
 
@@ -30,6 +32,21 @@ _EMERALD_MINT = "#34d399"  # brillo del gradiente
 _RUBY = "#e11d48"  # alerta, deuda
 _AMBER = "#f59e0b"  # advertencia intermedia
 _BORDER = "#E8E2D9"  # borde de tarjetas
+
+
+def _texto_estado_cuota(
+    estado: str,
+    fecha_pago: date | None,
+    fecha_vencimiento: date,
+) -> str:
+    """Describir el estado declarado sin inferir un pago por el vencimiento."""
+    if estado == "PAGADA":
+        if fecha_pago is None:
+            return "La marcaste pagada"
+        return f"La marcaste pagada el {fecha_pago.strftime('%d/%m/%Y')}"
+    if estado == "VENCIDA_SIN_CONFIRMAR":
+        return "Vencida — ¿la pagaste?"
+    return f"Pendiente — vence el {fecha_vencimiento.strftime('%d/%m/%Y')}"
 
 
 def _color_semaforo(ratio: float) -> str:
@@ -124,6 +141,7 @@ class PlanesView:
             self.member_controller,
         )
         self._planes_column = ft.Column(spacing=14)
+        self._selected_cuotas: dict[int, set[int]] = {}
 
     def render(self):
         is_mobile = AppState.device == "mobile"
@@ -160,7 +178,7 @@ class PlanesView:
                                     color=_DARK,
                                 ),
                                 ft.Text(
-                                    "Compras en Cuotas Activas",
+                                    "Planes de Compras en Cuotas",
                                     size=15,
                                     weight=ft.FontWeight.BOLD,
                                     color=_DARK,
@@ -190,7 +208,7 @@ class PlanesView:
     def _render_planes(self) -> None:
         self._planes_column.controls.clear()
 
-        planes = self.controller.obtener_cuotas_pendientes()
+        planes = self.controller.obtener_todos_los_planes()
 
         if not planes:
             self._planes_column.controls.append(
@@ -203,13 +221,13 @@ class PlanesView:
                                 color=_EMERALD,
                             ),
                             ft.Text(
-                                "No tenes cuotas pendientes",
+                                "No hay planes de cuotas registrados",
                                 size=16,
                                 weight=ft.FontWeight.W_600,
                                 color=_DARK,
                             ),
                             ft.Text(
-                                "Todas tus compras estan pagas.",
+                                "Cuando registres una compra en cuotas, aparecerá acá.",
                                 size=12,
                                 color=_GREY,
                             ),
@@ -255,7 +273,7 @@ class PlanesView:
                         ft.Text(
                             (
                                 f"({cantidad_mes} cuotas este mes · "
-                                f"{len(planes)} planes activos)"
+                                f"{len(planes)} planes registrados)"
                             ),
                             size=12,
                             color=_GREY,
@@ -283,6 +301,105 @@ class PlanesView:
             fin_str = (
                 plan.fecha_ultima_cuota or plan.fecha_cuota(plan.numero_cuotas)
             ).strftime("%m/%Y")
+            estados_cuotas = (
+                self.controller.obtener_estado_cuotas(plan.id)
+                if plan.id is not None
+                else []
+            )
+            seleccionadas = (
+                self._selected_cuotas.setdefault(plan.id, set())
+                if plan.id is not None
+                else set()
+            )
+            vencidas_sin_confirmar = {
+                estado.numero_cuota
+                for estado in estados_cuotas
+                if estado.estado == "VENCIDA_SIN_CONFIRMAR"
+            }
+            seleccionadas.intersection_update(vencidas_sin_confirmar)
+
+            filas_cuotas: list[ft.Control] = []
+            for estado in estados_cuotas:
+                color_estado = (
+                    _EMERALD
+                    if estado.estado == "PAGADA"
+                    else _RUBY
+                    if estado.estado == "VENCIDA_SIN_CONFIRMAR"
+                    else _AMBER
+                )
+                controles_fila: list[ft.Control] = [
+                    ft.Text(
+                        f"Cuota {estado.numero_cuota}/{plan.numero_cuotas}",
+                        size=11,
+                        weight=ft.FontWeight.W_600,
+                        color=_DARK,
+                    ),
+                    ft.Text(
+                        _texto_estado_cuota(
+                            estado.estado,
+                            estado.fecha_pago,
+                            estado.fecha_vencimiento,
+                        ),
+                        size=11,
+                        color=color_estado,
+                        expand=True,
+                    ),
+                ]
+                if estado.estado == "VENCIDA_SIN_CONFIRMAR" and plan.id is not None:
+                    controles_fila.extend(
+                        [
+                            ft.Checkbox(
+                                value=estado.numero_cuota in seleccionadas,
+                                data=estado.numero_cuota,
+                                tooltip="Seleccionar para marcar varias cuotas",
+                                on_change=lambda e, p=plan.id, n=estado.numero_cuota: (
+                                    self._on_cuota_selection_changed(e, p, n)
+                                ),
+                            ),
+                            ft.TextButton(
+                                "Marcar como pagada",
+                                data=estado.numero_cuota,
+                                on_click=lambda _, pid=plan.id, n=estado.numero_cuota: (
+                                    self._open_single_payment_date_picker(pid, n)
+                                ),
+                            ),
+                        ]
+                    )
+                elif estado.estado == "PAGADA" and plan.id is not None:
+                    controles_fila.append(
+                        ft.TextButton(
+                            "Deshacer",
+                            data=estado.numero_cuota,
+                            on_click=lambda _, pid=plan.id, n=estado.numero_cuota: (
+                                self._deshacer_pago_cuota(pid, n)
+                            ),
+                        )
+                    )
+                filas_cuotas.append(
+                    ft.Row(controls=controles_fila, spacing=6, wrap=True)
+                )
+
+            bulk_action: ft.Control = ft.Container()
+            if vencidas_sin_confirmar and plan.id is not None:
+                bulk_action = ft.Row(
+                    controls=[
+                        ft.Text(
+                            "Seleccioná cuotas vencidas para confirmar tu registro.",
+                            size=10,
+                            color=_GREY,
+                            expand=True,
+                        ),
+                        ft.ElevatedButton(
+                            f"Marcar como pagadas ({len(seleccionadas)})",
+                            on_click=lambda _, pid=plan.id: (
+                                self._open_bulk_payment_date_picker(pid)
+                            ),
+                            disabled=not seleccionadas,
+                        ),
+                    ],
+                    spacing=8,
+                    wrap=True,
+                )
 
             self._planes_column.controls.append(
                 ft.Container(
@@ -331,6 +448,9 @@ class PlanesView:
                             ),
                             ft.Container(height=10),
                             _barra_progreso(pagadas, plan.numero_cuotas),
+                            ft.Container(height=4),
+                            ft.Column(controls=filas_cuotas, spacing=4),
+                            bulk_action,
                             ft.Container(height=4),
                             ft.Row(
                                 controls=[
@@ -384,6 +504,82 @@ class PlanesView:
                     animate=ft.Animation(500, ft.AnimationCurve.EASE_OUT),
                 )
             )
+
+    def _on_cuota_selection_changed(
+        self, event: ft.ControlEvent, purchase_id: int, numero_cuota: int
+    ) -> None:
+        seleccionadas = self._selected_cuotas.setdefault(purchase_id, set())
+        if event.control.value:
+            seleccionadas.add(numero_cuota)
+        else:
+            seleccionadas.discard(numero_cuota)
+        self._render_planes()
+        self.page.update()
+
+    def _open_payment_date_picker(self, on_selected: Callable[[date], None]) -> None:
+        DatePickerManager.open_date_picker(self.page, date.today(), on_selected)
+
+    def _open_single_payment_date_picker(
+        self, purchase_id: int, numero_cuota: int
+    ) -> None:
+        self._open_payment_date_picker(
+            lambda fecha_pago: self._declarar_pago_cuota(
+                purchase_id, numero_cuota, fecha_pago
+            )
+        )
+
+    def _open_bulk_payment_date_picker(self, purchase_id: int) -> None:
+        numeros = sorted(self._selected_cuotas.get(purchase_id, set()))
+        if not numeros:
+            return
+        self._open_payment_date_picker(
+            lambda fecha_pago: self._declarar_cuotas_seleccionadas(
+                purchase_id, numeros, fecha_pago
+            )
+        )
+
+    def _declarar_pago_cuota(
+        self, purchase_id: int, numero_cuota: int, fecha_pago: date
+    ) -> None:
+        result = self.controller.declarar_pago_cuota(
+            purchase_id, numero_cuota, fecha_pago=fecha_pago
+        )
+        self._handle_payment_result(result, purchase_id, {numero_cuota})
+
+    def _declarar_cuotas_seleccionadas(
+        self, purchase_id: int, numeros: list[int], fecha_pago: date
+    ) -> None:
+        result = self.controller.declarar_pagos_cuotas(
+            purchase_id, numeros, fecha_pago=fecha_pago
+        )
+        self._handle_payment_result(result, purchase_id, set(numeros))
+
+    def _deshacer_pago_cuota(self, purchase_id: int, numero_cuota: int) -> None:
+        result = self.controller.deshacer_pago_cuota(purchase_id, numero_cuota)
+        self._handle_payment_result(result, purchase_id, set())
+
+    def _handle_payment_result(
+        self, result, purchase_id: int, declared_numbers: set[int]
+    ) -> None:
+        match result:
+            case Ok(_):
+                self._selected_cuotas.setdefault(purchase_id, set()).difference_update(
+                    declared_numbers
+                )
+                self._render_planes()
+                self.page.update()
+            case Err(error):
+                self._show_payment_error(error)
+
+    def _show_payment_error(self, error) -> None:
+        self.page.overlay.append(
+            ft.SnackBar(
+                ft.Text(f"❌ {error.message}"),
+                open=True,
+                bgcolor=ft.Colors.RED_600,
+            )
+        )
+        self.page.update()
 
     def _confirm_delete_plan(self, plan) -> None:
         """Confirmar y eliminar un plan de cuotas junto con sus gastos mensuales."""
