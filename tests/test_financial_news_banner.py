@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+
+import flet as ft
 
 from models.financial_news_model import FinancialBrief, FinancialNewsCategory
-from views.components.financial_news_banner import FinancialNewsBanner
+from views.components.financial_news_banner import (
+    FinancialNewsBanner,
+    launch_external_url,
+)
 
 
 def _make_brief(
@@ -217,3 +225,42 @@ def test_banner_desktop_includes_view_all_button_when_callback_provided() -> Non
     assert banner.view_all_button.on_click is not None
     banner.view_all_button.on_click(None)
     assert opened_all == ["all"]
+
+
+def test_banner_production_buttons_use_native_blank_url_without_on_click() -> None:
+    brief = _make_brief(
+        brief_id=7,
+        category=FinancialNewsCategory.PATENTE,
+        headline="SUCIVE 2027",
+    )
+
+    banner = FinancialNewsBanner(briefs=[brief])
+
+    assert banner.official_button is not None
+    assert isinstance(banner.official_button.url, ft.Url)
+    assert banner.official_button.url.url == "https://www.gub.uy/sucive/patente-2027"
+    assert banner.official_button.url.target == ft.UrlTarget.BLANK
+    assert banner.official_button.on_click is None
+
+    assert banner.creator_button is not None
+    assert isinstance(banner.creator_button.url, ft.Url)
+    assert (
+        banner.creator_button.url.url == "https://www.youtube.com/watch?v=ylKH1ra287A"
+    )
+    assert banner.creator_button.url.target == ft.UrlTarget.BLANK
+    assert banner.creator_button.on_click is None
+
+
+def test_launch_external_url_schedules_async_launcher_via_run_task() -> None:
+    scheduled: list[Any] = []
+    fake_page = SimpleNamespace(
+        run_task=lambda fn, *args, **kwargs: scheduled.append((fn, args, kwargs))
+    )
+
+    launch_external_url(
+        cast(Any, fake_page),
+        "https://www.youtube.com/watch?v=ylKH1ra287A",
+    )
+
+    assert len(scheduled) == 1
+    assert inspect.iscoroutinefunction(scheduled[0][0])

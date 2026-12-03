@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Callable
 
@@ -21,13 +22,52 @@ CATEGORY_LABELS: dict[FinancialNewsCategory, str] = {
 
 
 def launch_external_url(page: ft.Page | None, url: str) -> None:
-    """Safely launch an external URL from sync or async Flet page APIs."""
+    """Safely launch an external URL using Flet 0.81's async UrlLauncher."""
     if page is None:
         return
-    if inspect.iscoroutinefunction(page.launch_url) and hasattr(page, "run_task"):
-        page.run_task(page.launch_url, url)
-    else:
-        page.launch_url(url)
+    if hasattr(page, "run_task"):
+
+        async def _launch() -> None:
+            await ft.UrlLauncher().launch_url(url)
+
+        page.run_task(_launch)
+        return
+
+    result = page.launch_url(url)
+    if inspect.isawaitable(result):
+        try:
+            asyncio.get_running_loop()
+            asyncio.ensure_future(result)
+        except RuntimeError:
+            if inspect.iscoroutine(result):
+                result.close()
+
+
+def build_attribution_button(
+    *,
+    label: str,
+    icon: ft.IconData,
+    target_url: str,
+    on_open_url: Callable[[str], None] | None,
+    font_size: float = 11.5,
+    padding: ft.Padding | None = None,
+) -> ft.TextButton:
+    """Build an attribution TextButton with native external target and test hook."""
+    return ft.TextButton(
+        content=ft.Text(
+            label,
+            size=font_size,
+            weight=ft.FontWeight.W_600,
+        ),
+        icon=icon,
+        url=ft.Url(target_url, target=ft.UrlTarget.BLANK),
+        on_click=(
+            (lambda _e, target=target_url: on_open_url(target))
+            if on_open_url is not None
+            else None
+        ),
+        style=ft.ButtonStyle(padding=padding) if padding is not None else None,
+    )
 
 
 class FinancialNewsBanner(ft.Container):
@@ -269,35 +309,28 @@ class FinancialNewsBanner(ft.Container):
         )
 
         link_controls: list[ft.Control] = []
+        button_click_handler = self.open_url if self._on_open_url is not None else None
+        button_padding = ft.Padding.symmetric(horizontal=8, vertical=4)
+
         if brief.official_url and brief.official_source_name:
-            official_url = brief.official_url
-            self.official_button = ft.TextButton(
-                content=ft.Text(
-                    f"Fuente: {brief.official_source_name}",
-                    size=11.5,
-                    weight=ft.FontWeight.W_600,
-                ),
+            self.official_button = build_attribution_button(
+                label=f"Fuente: {brief.official_source_name}",
                 icon=ft.Icons.OPEN_IN_NEW,
-                on_click=lambda _e, target=official_url: self.open_url(target),
-                style=ft.ButtonStyle(
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4)
-                ),
+                target_url=brief.official_url,
+                on_open_url=button_click_handler,
+                font_size=11.5,
+                padding=button_padding,
             )
             link_controls.append(self.official_button)
 
         if brief.creator_video_url and brief.creator_name:
-            creator_url = brief.creator_video_url
-            self.creator_button = ft.TextButton(
-                content=ft.Text(
-                    f"Ver análisis de {brief.creator_name} en YouTube",
-                    size=11.5,
-                    weight=ft.FontWeight.W_600,
-                ),
+            self.creator_button = build_attribution_button(
+                label=f"Ver análisis de {brief.creator_name} en YouTube",
                 icon=ft.Icons.PLAY_CIRCLE_OUTLINE,
-                on_click=lambda _e, target=creator_url: self.open_url(target),
-                style=ft.ButtonStyle(
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4)
-                ),
+                target_url=brief.creator_video_url,
+                on_open_url=button_click_handler,
+                font_size=11.5,
+                padding=button_padding,
             )
             link_controls.append(self.creator_button)
 

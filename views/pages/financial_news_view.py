@@ -11,7 +11,11 @@ from controllers.financial_news_controller import FinancialNewsController
 from core.session import SessionManager
 from core.state import AppState
 from models.financial_news_model import FinancialBrief, FinancialNewsCategory
-from views.components.financial_news_banner import CATEGORY_LABELS, launch_external_url
+from views.components.financial_news_banner import (
+    CATEGORY_LABELS,
+    build_attribution_button,
+    launch_external_url,
+)
 from views.layouts.main_layout import MainLayout
 
 _FILTER_OPTIONS: tuple[tuple[FinancialNewsCategory | None, str], ...] = (
@@ -192,31 +196,26 @@ class FinancialNewsView:
             )
 
         action_buttons: list[ft.Control] = []
+        button_click_handler = self.open_url if self._on_open_url is not None else None
         if brief.official_url and brief.official_source_name:
-            official_url = brief.official_url
             action_buttons.append(
-                ft.TextButton(
-                    content=ft.Text(
-                        f"Fuente: {brief.official_source_name}",
-                        size=12,
-                        weight=ft.FontWeight.W_600,
-                    ),
+                build_attribution_button(
+                    label=f"Fuente: {brief.official_source_name}",
                     icon=ft.Icons.OPEN_IN_NEW,
-                    on_click=lambda _e, target=official_url: self.open_url(target),
+                    target_url=brief.official_url,
+                    on_open_url=button_click_handler,
+                    font_size=12,
                 )
             )
 
         if brief.creator_video_url and brief.creator_name:
-            creator_url = brief.creator_video_url
             action_buttons.append(
-                ft.TextButton(
-                    content=ft.Text(
-                        f"Ver análisis de {brief.creator_name} en YouTube",
-                        size=12,
-                        weight=ft.FontWeight.W_600,
-                    ),
+                build_attribution_button(
+                    label=f"Ver análisis de {brief.creator_name} en YouTube",
                     icon=ft.Icons.PLAY_CIRCLE_OUTLINE,
-                    on_click=lambda _e, target=creator_url: self.open_url(target),
+                    target_url=brief.creator_video_url,
+                    on_open_url=button_click_handler,
+                    font_size=12,
                 )
             )
 

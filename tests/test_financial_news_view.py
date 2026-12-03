@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
+import flet as ft
 import pytest
 
 from core.session import SessionManager
@@ -124,3 +125,27 @@ def test_financial_news_view_shows_empty_state_when_no_briefs(
 
     assert view.visible_briefs == []
     assert len(view.cards_list.controls) == 1
+
+
+def test_financial_news_view_cards_use_native_blank_url_in_production_mode(
+    logged_page: Any,
+) -> None:
+    brief = _make_brief(1, FinancialNewsCategory.PATENTE, "Patente 2027")
+    controller = _StubNewsController([brief])
+    router = SimpleNamespace(navigate=lambda _route: None)
+
+    view = FinancialNewsView(
+        logged_page,
+        router,
+        news_controller=cast(Any, controller),
+    )
+
+    card = cast(ft.Container, view.cards_list.controls[0])
+    column = cast(ft.Column, card.content)
+    actions_row = cast(ft.Row, column.controls[3])
+    btn = cast(ft.TextButton, actions_row.controls[0])
+
+    assert isinstance(btn.url, ft.Url)
+    assert btn.url.url == "https://www.gub.uy/mef/novedad"
+    assert btn.url.target == ft.UrlTarget.BLANK
+    assert btn.on_click is None
