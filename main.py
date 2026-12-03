@@ -13,7 +13,9 @@ from core.logger import get_logger
 from core.responsive import get_device_type
 from core.session_lifecycle import (
     SessionReconnectController,
+    ViewInputBaseline,
     process_background_manager,
+    resolve_reconnect_target,
 )
 from core.sqlalchemy_session import create_tables
 from core.state import AppState
@@ -88,6 +90,23 @@ def _setup_memory_observer() -> None:
 
     except Exception as e:
         logger.warning("[MEMORY] No se pudo inicializar el observer: %s", str(e))
+
+
+def _notify_reconnect_preserved(page: ft.Page) -> None:
+    """Tell the user the session reconnected without losing their pending input."""
+    from flet_types.flet_types import CorrectSnackBar
+
+    with contextlib.suppress(Exception):
+        page.overlay.append(
+            CorrectSnackBar(
+                content=ft.Text(
+                    value="🔄 Sesión reconectada: no se perdió lo que estabas "
+                    "escribiendo"
+                ),
+                open=True,
+            )
+        )
+        page.update()
 
 
 async def main(page: ft.Page):
@@ -192,6 +211,15 @@ async def main(page: ft.Page):
 
         router = Router.get(page)
         public_routes = ["/forgot-password", "/reset-password", "/register", "/invite"]
+
+        # JD-B-001: record form state when a view is rendered, so a WebSocket
+        # reconnect can tell user input from a freshly built view. The wrappers
+        # live on this session's router, not on the shared route table.
+        input_baseline = ViewInputBaseline()
+        router.routes = {
+            _route_path: input_baseline.track(_route_renderer)
+            for _route_path, _route_renderer in router.routes.items()
+        }
 
         def on_resize(e: object) -> None:
             width = getattr(page, "width", None) or 1280
@@ -315,10 +343,18 @@ async def main(page: ft.Page):
                 else:
                     _navigate_to_route(current_route or "/expenses")
             else:
-                target_route = lifecycle.resolve_reconnect_route(
+                target_route = resolve_reconnect_target(
                     router.current_route,
                     current_route,
+                    input_baseline.has_unsaved_input(page.controls),
                 )
+                if target_route is None:
+                    logger.info(
+                        "[MAIN] Unsaved input on route=%s; keeping the live view",
+                        current_route,
+                    )
+                    _notify_reconnect_preserved(page)
+                    return
                 logger.info(
                     "[MAIN] Resyncing route on WebSocket reconnect: %s",
                     target_route,

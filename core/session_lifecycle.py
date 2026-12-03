@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator, Mapping
+from functools import wraps
 from threading import Lock
 from typing import Any
+
+import flet as ft
 
 
 class ProcessBackgroundManager:
@@ -58,6 +61,112 @@ class ProcessBackgroundManager:
 process_background_manager = ProcessBackgroundManager()
 
 
+_INPUT_EVENT_ATTRIBUTES = ("on_change", "on_select", "on_text_change")
+
+
+def is_user_input_control(control: Any) -> bool:
+    """Return True for controls that hold user-editable input.
+
+    Read-only value carriers (``ft.Text``, ``ft.ProgressBar``) are excluded: they
+    expose ``value`` but no editing event, so a change there is never user input.
+    """
+    if not isinstance(control, ft.Control) or not hasattr(control, "value"):
+        return False
+    return any(hasattr(control, attr) for attr in _INPUT_EVENT_ATTRIBUTES)
+
+
+def _iter_nested_controls(value: Any, seen: set[int]) -> Iterator[ft.Control]:
+    """Yield every control of a view tree, walking containers and collections."""
+    if isinstance(value, ft.Control):
+        candidates: Any = [value]
+    elif isinstance(value, (list, tuple, set)):
+        candidates = value
+    elif isinstance(value, dict):
+        candidates = value.values()
+    else:
+        return
+
+    for control in candidates:
+        if not isinstance(control, ft.Control) or id(control) in seen:
+            continue
+        seen.add(id(control))
+        yield control
+        for name, attribute in vars(control).items():
+            # Private attributes hold Flet internals (page/session back-references).
+            if name.startswith("_"):
+                continue
+            yield from _iter_nested_controls(attribute, seen)
+
+
+def _is_blank(value: Any) -> bool:
+    """Return True for empty values, which hold no data a resync could destroy."""
+    if value is None:
+        return True
+    return isinstance(value, str) and not value.strip()
+
+
+def collect_input_values(controls: Any) -> dict[int, Any]:
+    """Snapshot the value of every user-editable control of a rendered view."""
+    return {
+        id(control): getattr(control, "value", None)
+        for control in _iter_nested_controls(controls, set())
+        if is_user_input_control(control)
+    }
+
+
+def has_unsaved_input(baseline: Mapping[int, Any], controls: Any) -> bool:
+    """Return True when a tracked input control now holds different user data.
+
+    Only controls present when the baseline was captured are compared, so views
+    that rebuild parts of themselves are not mistaken for unsaved input, and
+    emptied fields do not count either.
+    """
+    if not baseline:
+        return False
+
+    for control in _iter_nested_controls(controls, set()):
+        if id(control) not in baseline:
+            continue
+        if not is_user_input_control(control):
+            continue
+        value = getattr(control, "value", None)
+        if _is_blank(value):
+            continue
+        if value != baseline[id(control)]:
+            return True
+    return False
+
+
+class ViewInputBaseline:
+    """Remembers the input values captured when the current view was rendered."""
+
+    def __init__(self) -> None:
+        self._values: dict[int, Any] = {}
+
+    def capture(self, controls: Any) -> None:
+        """Record the current input values as the clean, just-rendered state."""
+        self._values = collect_input_values(controls)
+
+    def has_unsaved_input(self, controls: Any) -> bool:
+        """Return True when the live view holds input the user typed."""
+        return has_unsaved_input(self._values, controls)
+
+    def track(self, render_view: Callable[..., Any]) -> Callable[..., Any]:
+        """Decorate a router renderer so every rendered view seeds a baseline."""
+
+        @wraps(render_view)
+        def _tracked_render_view(*args: Any, **kwargs: Any) -> Any:
+            control = render_view(*args, **kwargs)
+            self.capture(control)
+            return control
+
+        return _tracked_render_view
+
+    def reset(self) -> None:
+        """Forget the recorded baseline."""
+        self._values.clear()
+
+
 class SessionReconnectController:
     """Tracks WebSocket readiness, reconnect route recovery, and active heartbeats."""
 
@@ -105,3 +214,19 @@ class SessionReconnectController:
         except (RuntimeError, AttributeError):
             return False
         return True
+
+
+def resolve_reconnect_target(
+    current_route: str | None,
+    page_route: str | None,
+    has_unsaved_changes: bool,
+) -> str | None:
+    """Pick the route to resync after a reconnect, or None to keep the live view.
+
+    A reconnect (screen lock/unlock, transient WebSocket drop) is not a deliberate
+    navigation, so it must never discard typed-but-unsaved input: the caller keeps
+    the current view and only reports the reconnect to the user.
+    """
+    if has_unsaved_changes:
+        return None
+    return SessionReconnectController.resolve_reconnect_route(current_route, page_route)
