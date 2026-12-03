@@ -1,6 +1,6 @@
 # Especificación de producto e ingeniería — Margen disponible hasta el próximo ingreso
 
-> **Estado:** propuesta de diseño para la Fase 2 de [ROADMAP_PAGOS_Y_BANCOS.md](ROADMAP_PAGOS_Y_BANCOS.md). No está implementada ni constituye una promesa de entrega.
+> **Estado:** diseño aprobado para la Fase 2 de [ROADMAP_PAGOS_Y_BANCOS.md](ROADMAP_PAGOS_Y_BANCOS.md). No está implementado ni constituye una promesa de entrega.
 >
 > **Principio:** usar únicamente información que la familia registró en Contador Oriental. Ninguna cifra representa un saldo bancario ni una confirmación externa.
 
@@ -38,9 +38,9 @@ Para «gastado ya» se toma desde el primer día del mes calendario actual hasta
 **Regla de horizonte:**
 
 1. Para cada ingreso recurrente elegible, calcular la primera ocurrencia programada en o después de `hoy`; elegir la fecha más temprana entre ellas. Una ocurrencia de hoy se considera el próximo ingreso para este cálculo.
-2. Propuesta determinista hasta validar la pregunta abierta de §10: usar `fecha` como ancla. `Diaria` suma 1 día; `Semanal`, 7; `Quincenal`, 14; y las frecuencias mensual, bimestral, trimestral, semestral y anual avanzan uno, dos, tres, seis y doce meses conservando el día de ancla. Si ese día no existe, usar el último día válido del mes. Esta regla es una **suposición de cálculo**, no una conducta ya implementada ni una promesa de día de cobro.
+2. **DECIDIDO — día de cobro de las recurrencias:** hoy no existe un campo independiente de día de cobro y la lógica existente no usa `fecha.day` para calcular recurrencias. Se usa el `fecha.day` ya registrado como día de cobro/ocurrencia, sin agregar una columna ni requerir una migración. Para `Diaria`, `Semanal` y `Quincenal`, avanzar 1, 7 y 14 días desde `fecha`; para las frecuencias mensual, bimestral, trimestral, semestral y anual avanzar uno, dos, tres, seis y doce meses conservando `fecha.day`. Si el mes de destino tiene menos días que ese valor, usar su último día. La fecha es estimada, no confirma acreditación, y esta suposición debe mostrarse visiblemente en la UI.
 3. Si una ocurrencia calculada quedó antes de `hoy`, avanzar por la frecuencia hasta encontrar una fecha `>= hoy`; nunca dividir por un horizonte pasado.
-4. Si no hay ingreso recurrente iniciado con frecuencia utilizable, usar como horizonte el último día del mes calendario actual y avisar que es un fallback. No sustituirlo por un ingreso no recurrente esperado.
+4. **DECIDIDO — no hay ingreso recurrente iniciado:** usar como horizonte el último día del mes calendario actual y mostrar el aviso de fallback. No sustituirlo por un ingreso no recurrente esperado. Si existe una recurrencia iniciada pero sin frecuencia utilizable, tratarla como dato incompleto según §3; no aplicar este fallback.
 
 Sea `m0` el primer día del mes actual, `H` el horizonte y `c` una moneda:
 
@@ -73,8 +73,17 @@ C(c) = C_cuotas(c) + C_recurrentes(c) + C_hogar(c) + C_metas(c)
 
 1. **Cuotas de tarjeta (`C_cuotas`)**: suma de `monto_cuota` para cada cuota de un plan activo cuya declaración no sea `PAGADA` y cuyo vencimiento sea anterior o igual a `H`. Incluye vencidas sin confirmar como compromiso inmediato; el vencimiento nunca se transforma por sí solo en pago. Las cuotas ya declaradas pagadas no entran aquí.
 2. **Gastos recurrentes (`C_recurrentes`)**: suma de las ocurrencias de gastos con `es_recurrente == True`, `fecha <= hoy`, frecuencia utilizable y entorno elegido, en `[hoy, H]`, excepto ocurrencias ya registradas como realizadas en `E`. Una ocurrencia registrada se cuenta una sola vez. Las recurrencias se generan desde `fecha` como ancla y con la misma regla de frecuencia declarada en §2.2. Si hay una recurrencia marcada como tal pero sin frecuencia utilizable, los datos están incompletos y no se debe ocultar la incertidumbre.
-3. **Hogar compartido (`C_hogar`)**: propuesta inicial por saldo neto, no por gasto bruto. Para cada moneda `c`, obtener `B0(c)`, el `net_balance` de la familia consultante en `compute_balance(start_date=None, end_date=hoy)`. Si `H > hoy`, obtener además `B1(c)` con `compute_balance(start_date=hoy + 1 día, end_date=H)`; si `H == hoy`, `B1(c) = 0`. La expresión es `C_hogar(c) = max(0, B0(c)) + max(0, B1(c))`. Así se descuenta el saldo neto actual después de settlements y el neto positivo de movimientos compartidos fechados dentro del horizonte, sin convertir un crédito a favor de la familia en efectivo disponible. Al no haber una fecha de vencimiento para el saldo actual, se considera compromiso inmediato. Los settlements son declaraciones registradas, no pagos bancarios confirmados.
-4. **Aportes a metas (`C_metas`)**: solo descontar un aporte futuro si existe un importe mensual periódico explícito configurado para esa meta. Regla propuesta para el intervalo parcial: prorratear el importe mensual por los días calendario del intervalo `[hoy, H]` que caen en cada mes:
+3. **Hogar compartido (`C_hogar`) — DECIDIDO:** descontar solo lo que la familia consultante debe, por moneda y período, según el saldo neto; no usar el gasto bruto compartido. La fuente `compute_balance` entrega `net_balance` positivo cuando la familia debe al hogar y negativo cuando el hogar debe a la familia. Para expresar el neto desde la perspectiva de la familia consultante, definir `B0(c)` y `B1(c)` como el opuesto de ese `net_balance`; así, un neto negativo para la familia representa lo que debe y un neto positivo representa lo que le deben:
+
+   ```text
+   B0(c) = -net_balance de la familia consultante en compute_balance(start_date=None, end_date=hoy)
+   B1(c) = -net_balance de la familia consultante en compute_balance(start_date=hoy + 1 día, end_date=H), si H > hoy
+   B1(c) = 0, si H == hoy
+   C_hogar(c) = max(0, -B0(c)) + max(0, -B1(c))
+   ```
+
+   Solo el neto negativo desde la perspectiva de la familia se descuenta. Un neto positivo —el hogar debe a la familia— **nunca se suma como dinero disponible**: aún no se transfirió y contarlo inflaría el margen. No usar el gasto bruto, porque volvería a contar gastos que la persona ya registró en `E`. Al no haber una fecha de vencimiento para la deuda neta actual, se considera compromiso inmediato. Los settlements son declaraciones registradas, no pagos bancarios confirmados.
+4. **Aportes a metas (`C_metas`)**: solo descontar un aporte futuro si existe un importe mensual periódico explícito configurado para esa meta. Para el intervalo parcial, prorratear el importe mensual por los días calendario del intervalo `[hoy, H]` que caen en cada mes:
 
    ```text
    C_metas(c) = Σ por meta g en moneda c, activa y con aporte mensual A_g
@@ -104,7 +113,7 @@ Hoy siempre se incluye. Si el próximo ingreso es hoy, `H = hoy` y `N = 1`. Si u
 
 ## 3. Fallbacks, falta de datos y margen negativo
 
-- **No hay recurrente iniciado:** `H = fin del mes actual`; mostrar el aviso de fallback junto a la fecha. Esto no cambia la pregunta principal a un cálculo mensual.
+- **DECIDIDO — no hay ingreso recurrente iniciado:** `H = fin del mes actual`; mostrar el aviso de fallback junto a la fecha. Esto no cambia la pregunta principal a un cálculo mensual. Una recurrencia iniciada sin frecuencia utilizable es dato incompleto, no motivo para aplicar el fallback.
 - **No hay ingresos elegibles para el período:** no interpretar ausencia de filas como ingreso cero conocido ni como saldo inicial cero. Mostrar estado vacío y no mostrar un margen numérico. Informar que faltan ingresos percibidos registrados y que no se conoce el saldo inicial.
 - **Fuente necesaria no responde, hay recurrencia sin frecuencia, un importe/moneda requerido no puede interpretarse o queda un gasto pendiente sin clasificar:** no mostrar un número parcial como si fuera completo. Explicar exactamente qué dato falta. No sustituir errores por cero ni reutilizar una cifra anterior como vigente.
 - **Metas sin aporte mensual explícito:** mostrar el supuesto «sin aporte periódico configurado» y no descontar una cantidad inventada. La estimación puede mostrarse si las demás fuentes necesarias están completas, pero debe dejar claro que no contempla un compromiso de ahorro no configurado.
@@ -142,7 +151,8 @@ El desglose debe estar disponible junto al número y presentar, como mínimo:
 - Disponible estimado y gastos/aportes ya registrados que lo componen.
 - Cuotas pendientes, gastos recurrentes, hogar compartido y metas, cada uno por separado y por moneda.
 - Fecha del próximo ingreso o la fecha de fin de mes usada como fallback.
-- Moneda, entorno, días incluidos, y supuestos de recurrencia/aporte periódico.
+- Moneda, entorno, días incluidos y supuestos de recurrencia/aporte periódico, incluido el uso de `fecha.day` como día de cobro estimado y el ajuste al último día en meses cortos.
+- En hogar compartido, el criterio aplicado: solo se descuenta el neto negativo desde la perspectiva de la familia; un neto positivo a su favor no se agrega al disponible.
 - Fecha de cotización si se ofrece equivalencia.
 
 Si algún importe no se conoce, se muestra como desconocido/no configurado y no se sustituye por cero sin explicarlo. Una cifra parcial nunca se etiqueta como margen completo.
@@ -155,16 +165,17 @@ Si algún importe no se conoce, se muestra como desconocido/no configurado y no 
 - **Tablet/escritorio (ancho > 600 px):** puede tener un acceso o resumen más visible, además del acceso de navegación. La prominencia es una regla adaptable, no un mockup ni un requisito de duplicar la superficie.
 - En todos los tamaños se ofrece la misma cifra, moneda, horizonte, aviso y desglose. La decisión de ubicación no altera el cálculo.
 
-### Contenido mínimo y cadenas propuestas
+### Contenido mínimo y cadenas de interfaz
 
 - Ítem de navegación: **«¿Cuánto puedo gastar?»**
 - Título: **«Margen estimado hasta tu próximo ingreso»**
 - Aviso permanente: **«ESTIMACIÓN · Basada en tus registros; no es tu saldo bancario ni garantiza efectivo disponible.»**
 - Horizonte normal: **«Próximo ingreso estimado: {fecha}»**
-- Fallback: **«No hay un ingreso recurrente activo registrado. Usamos el fin de este mes como horizonte.»**
+- Fallback — **DECIDIDO:** **«No hay un ingreso recurrente activo registrado. Usamos el fin de este mes como horizonte.»**
+- Supuesto de cobro recurrente, visible en el desglose: **«Día de cobro estimado: usamos el día {día} de la fecha de inicio registrada; si el mes tiene menos días, usamos su último día. Esto no confirma que el ingreso se acredite ese día.»**
 - Resumen: **«Disponible estimado: {importe} {moneda}»**, **«Comprometido: {importe} {moneda}»**, **«Margen hasta {fecha}: {importe} {moneda}»**.
 - Equivalente diario: **«Promedio diario estimado (incluye hoy; {N} días): {importe} {moneda}/día»**.
-- Desglose siempre visible en su resumen: **«Cuotas pendientes»**, **«Gastos recurrentes»**, **«Hogar compartido (saldo neto)»**, **«Aportes periódicos a metas»** y **«Gastos/aportes ya registrados»**. Acción para ampliar el detalle: **«Ver movimientos y supuestos»**. El total no se renderiza sin estas líneas y sus valores/estados.
+- Desglose siempre visible en su resumen: **«Cuotas pendientes»**, **«Gastos recurrentes»**, **«Hogar compartido: solo el neto que debés; lo que te deben no se suma al disponible»**, **«Aportes periódicos a metas»** y **«Gastos/aportes ya registrados»**. Acción para ampliar el detalle: **«Ver movimientos y supuestos»**. El total no se renderiza sin estas líneas y sus valores/estados.
 - Margen negativo: **«El margen estimado es negativo: faltan {importe} {moneda} para cubrir los compromisos hasta {fecha}.»**
 - Sin ingresos suficientes: **«No hay ingresos registrados para calcular el margen. Registrá los ingresos ya percibidos; no vamos a asumir un saldo inicial.»**
 - Datos incompletos: **«No podemos calcular una estimación confiable. Falta: {dato}. No mostraremos un número.»**
@@ -191,17 +202,16 @@ Los ceros solo se muestran cuando la fuente se consultó correctamente y no hay 
 
 1. El motor de cálculo es puro, recibe `hoy` inyectable y usa `Decimal`; repetir una entrada idéntica produce el mismo resultado sin depender del reloj, base de datos o cotización de red.
 2. Verificar ocurrencia de ingreso recurrente desde ancla/frecuencia, fecha de inicio futura, frecuencia faltante, recurrencia mensual en meses cortos y próximo ingreso exactamente hoy. Para hoy, el horizonte tiene un día; las fechas candidatas pasadas se avanzan y nunca generan denominador cero.
-3. Verificar ausencia de recurrentes: fin de mes con aviso; ausencia total de ingresos: estado vacío sin margen numérico. Un ingreso único futuro no se cuenta ni elige horizonte.
+3. Verificar ausencia de recurrencias iniciadas: fin de mes con aviso; una recurrencia iniciada sin frecuencia utilizable produce datos incompletos, no fallback. Ausencia total de ingresos: estado vacío sin margen numérico. Un ingreso único futuro no se cuenta ni elige horizonte.
 4. Verificar moneda única UYU, moneda única USD y presencia de ambas; nunca sumar UYU+USD en el margen. Cotización válida usa mid solo para la equivalencia; cotización ausente/no válida omite equivalencia sin afectar los resultados separados.
 5. Verificar gastos ya realizados frente a pendientes; recurrencia dentro/fuera del horizonte; que una ocurrencia registrada no se descuente dos veces; y que un gasto pendiente sin clasificación impida presentar un total como completo.
 6. Verificar cuota pagada (con fecha de pago), pendiente futura y vencida sin confirmar; solo las impagas con vencimiento hasta `H` se comprometen, las pagadas no, y los totales mensuales que incluyen pagadas no se reutilizan como total pendiente.
-7. Verificar deuda neta del hogar positiva, saldo negativo a favor de la familia, settlements, monedas distintas, períodos y hogar inexistente; el saldo negativo nunca se convierte en efectivo disponible.
+7. Verificar neto negativo desde la perspectiva de la familia consultante (deuda a descontar), neto positivo a su favor (no se suma al disponible), settlements, monedas distintas, períodos y hogar inexistente; un saldo positivo a favor de la familia nunca se convierte en efectivo disponible.
 8. Verificar metas con aporte mensual explícito (prorrateo por días), aporte ya registrado y metas sin aporte definido. En el último caso no inferir un monto de la meta, historial o `simulate_goal`; mostrar la nota de configuración y descontar únicamente cero conocido.
 9. Verificar `hogar`, `campo` y `consolidado`: filtro de ingresos/gastos/cuotas; hogar y metas solo en hogar/consolidado; el mismo dato no aparece dos veces al consolidar.
 10. Verificar margen negativo y equivalente diario firmado, inclusividad de hoy, fin de mes como único fallback sin recurrente, errores/fuentes incompletas sin cifra parcial ni valor anterior.
-11. Verificar que todo número visible viene acompañado por moneda, entorno, horizonte, aviso ESTIMACIÓN y las líneas de `Disponible`, las cuatro fuentes de comprometido y gastos/aportes realizados. El detalle de movimientos se puede ampliar con un toque, pero nunca es el único lugar donde se explica el total.
+11. Verificar que todo número visible viene acompañado por moneda, entorno, horizonte, aviso ESTIMACIÓN y las líneas de `Disponible`, las cuatro fuentes de comprometido y gastos/aportes realizados. El desglose muestra el supuesto del día de cobro basado en `fecha.day` y deja claro que los saldos netos positivos del hogar no se agregan al disponible. El detalle de movimientos se puede ampliar con un toque, pero nunca es el único lugar donde se explica el total.
 
-## 10. Preguntas abiertas para el dueño
+## 10. Estado de preguntas del dueño
 
-1. **Día de cobro recurrente:** ¿`fecha.day` debe tratarse como día de cobro para generar la próxima ocurrencia, o `fecha` solo indica desde cuándo existe la recurrencia? La propuesta usa la fecha como ancla y recorta al último día válido del mes; confirmar esto evita mostrar una fecha estimada que el usuario interprete como cierta.
-2. **Obligaciones del hogar:** ¿descontar el saldo neto vigente después de settlements (propuesta, alineada con `compute_balance`) o el gasto bruto compartido del período? El neto evita volver a cobrar lo ya saldado; el bruto es más conservador, pero puede descontar importes pagados o que corresponden a otros miembros.
+No hay preguntas abiertas. Las decisiones sobre el fallback de fin de mes (§2.2 y §3), el uso visible de `fecha.day` como día de cobro con ajuste al último día del mes (§2.2 y §6) y el descuento exclusivo de la deuda neta del hogar (§2.3 y §6) están cerradas. La implementación puede comenzar conforme a esta especificación aprobada.
