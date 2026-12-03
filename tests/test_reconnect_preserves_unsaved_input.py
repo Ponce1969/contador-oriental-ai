@@ -12,14 +12,54 @@ Contract under test (core/session_lifecycle.py):
 - `ViewInputBaseline` records the user-editable control values right after a
   view render (main.py decorates the router renderers with `track`), so a later
   reconnect can tell user input from a freshly built view.
+- A control that appears *after* the render (the ticket OCR form is only built
+  when the scan result arrives) has no baseline, so its state is unknown: while
+  it holds data the reconnect must stay conservative and keep the live view.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import flet as ft
 import pytest
 
 from core.session_lifecycle import ViewInputBaseline, resolve_reconnect_target
+
+
+class TicketConfirmForm:
+    """Replica of views/pages/ticket_upload_view.py's OCR confirm form.
+
+    `render()` only produces the IDLE state. The editable CONFIRM fields are
+    created later, inside `_renderizar()`, once the OCR result arrives — after
+    the router already captured its baseline. Their values come from the OCR
+    result, so the server cannot tell them apart from user edits.
+    """
+
+    def __init__(self) -> None:
+        self.body = ft.Column(controls=[ft.Text("Subí una foto del ticket")])
+        self.monto: ft.TextField | None = None
+        self.descripcion: ft.TextField | None = None
+        self.fecha: ft.TextField | None = None
+
+    def render(self) -> ft.Control:
+        # MainLayout keeps the body by reference, so the live tree is walkable.
+        return ft.Column(controls=[self.body])
+
+    def show_ocr_result(self, monto: str = "1450.50") -> None:
+        """Mirror `_renderizar()` switching to `_Estado.CONFIRM`."""
+        self.monto = ft.TextField(label="Monto ($)", value=monto)
+        self.descripcion = ft.TextField(label="Descripción", value="Devoto")
+        self.fecha = ft.TextField(label="Fecha", value="2024-05-01")
+        self.body.controls.clear()
+        self.body.controls.append(
+            ft.Column(controls=[self.monto, self.descripcion, self.fecha])
+        )
+
+    def clear_fields(self) -> None:
+        for field in (self.monto, self.descripcion, self.fecha):
+            assert field is not None
+            field.value = ""
 
 
 class ExpenseForm:
@@ -67,6 +107,14 @@ def _render_tracked(baseline: ViewInputBaseline, root: ft.Control) -> ft.Control
     """Mirror main.py: every router renderer is decorated with `baseline.track`."""
     routes = {"/expenses": baseline.track(lambda _page, _router: root)}
     return routes["/expenses"](None, None)
+
+
+def _track_and_render(
+    baseline: ViewInputBaseline, route: str, render: Any
+) -> ft.Control:
+    """Render a route through the tracker, exactly like main.py does."""
+    routes = {route: baseline.track(lambda _page, _router: render())}
+    return routes[route](None, None)
 
 
 def test_reconnect_is_skipped_when_the_view_has_unsaved_changes() -> None:
@@ -160,14 +208,78 @@ def test_changes_in_non_editable_text_are_ignored(form: ExpenseForm) -> None:
     assert baseline.has_unsaved_input([rendered]) is False
 
 
-def test_inputs_created_after_the_render_are_not_counted(form: ExpenseForm) -> None:
-    """Bounded contract: only controls present at render time can be compared."""
+def test_inputs_created_after_the_render_are_treated_as_unknown(
+    form: ExpenseForm,
+) -> None:
+    """No baseline means unknown, so a control holding data blocks the resync."""
     baseline = ViewInputBaseline()
     rendered = _render_tracked(baseline, form.root)
 
     form.root.controls.append(ft.TextField(label="Notas", value="texto nuevo"))
 
+    assert baseline.has_unsaved_input([rendered]) is True
+
+
+def test_inputs_created_after_the_render_while_blank_keep_the_resync(
+    form: ExpenseForm,
+) -> None:
+    """A late, still-empty control holds nothing a resync could destroy."""
+    baseline = ViewInputBaseline()
+    rendered = _render_tracked(baseline, form.root)
+
+    notas = ft.TextField(label="Notas", value="")
+    form.root.controls.append(notas)
     assert baseline.has_unsaved_input([rendered]) is False
+
+    notas.value = "texto nuevo"
+    assert baseline.has_unsaved_input([rendered]) is True
+
+
+def test_ticket_confirm_form_blocks_the_reconnect_resync() -> None:
+    """JD-B-001: the OCR confirm fields only exist after the initial render.
+
+    On a phone screen lock/unlock the reconnect must keep that view: resyncing
+    rebuilds TicketUploadView and silently drops the reviewed OCR values.
+    """
+    view = TicketConfirmForm()
+    baseline = ViewInputBaseline()
+    rendered = _track_and_render(baseline, "/ticket-upload", view.render)
+
+    view.show_ocr_result()
+
+    assert baseline.has_unsaved_input([rendered]) is True
+    assert resolve_reconnect_target("/ticket-upload", "/ticket-upload", True) is None
+
+
+def test_late_confirm_form_stays_guarded_on_repeated_reconnects() -> None:
+    """A second reconnect must not mistake the guarded form for a clean one."""
+    view = TicketConfirmForm()
+    baseline = ViewInputBaseline()
+    rendered = _track_and_render(baseline, "/ticket-upload", view.render)
+    view.show_ocr_result()
+
+    first = baseline.has_unsaved_input([rendered])
+    second = baseline.has_unsaved_input([rendered])
+
+    assert first is True
+    assert second is True
+
+
+def test_emptied_late_confirm_form_allows_the_resync() -> None:
+    """Once the user empties those fields there is no data left to protect."""
+    view = TicketConfirmForm()
+    baseline = ViewInputBaseline()
+    rendered = _track_and_render(baseline, "/ticket-upload", view.render)
+    view.show_ocr_result()
+    assert baseline.has_unsaved_input([rendered]) is True
+
+    view.clear_fields()
+
+    assert baseline.has_unsaved_input([rendered]) is False
+    assert (
+        resolve_reconnect_target("/ticket-upload", "/ticket-upload", False)
+        == "/ticket-upload"
+    )
 
 
 def test_each_render_refreshes_the_baseline(form: ExpenseForm) -> None:
@@ -175,9 +287,12 @@ def test_each_render_refreshes_the_baseline(form: ExpenseForm) -> None:
     baseline = ViewInputBaseline()
     rendered = _render_tracked(baseline, form.root)
     form.descripcion.value = "Media carga"
+    assert baseline.has_unsaved_input([rendered]) is True
 
     fresh = ExpenseForm()
     re_rendered = _render_tracked(baseline, fresh.root)
 
-    assert baseline.has_unsaved_input([rendered]) is False
+    # The view built by the new render is clean, so ordinary navigation keeps
+    # resyncing. (The stale tree is no longer what the page shows.)
     assert baseline.has_unsaved_input([re_rendered]) is False
+    assert resolve_reconnect_target("/expenses", "/expenses", False) == "/expenses"

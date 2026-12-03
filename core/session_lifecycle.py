@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Coroutine, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Iterator
 from functools import wraps
 from threading import Lock
 from typing import Any
@@ -125,42 +125,59 @@ def collect_input_values(controls: Any) -> dict[int, Any]:
     }
 
 
-def has_unsaved_input(baseline: Mapping[int, Any], controls: Any) -> bool:
-    """Return True when a tracked input control now holds different user data.
-
-    Only controls present when the baseline was captured are compared, so views
-    that rebuild parts of themselves are not mistaken for unsaved input, and
-    emptied fields do not count either.
-    """
-    if not baseline:
-        return False
-
-    for control in _iter_nested_controls(controls, set()):
-        if id(control) not in baseline:
-            continue
-        if not is_user_input_control(control):
-            continue
-        value = getattr(control, "value", None)
-        if _is_blank(value):
-            continue
-        if value != baseline[id(control)]:
-            return True
-    return False
-
-
 class ViewInputBaseline:
-    """Remembers the input values captured when the current view was rendered."""
+    """Remembers the input values captured when the current view was rendered.
+
+    Views may create editable controls *after* their render: the ticket OCR
+    form only exists once the scan result arrives and the state switches to
+    CONFIRM. Such a control was never compared against a clean baseline, so the
+    server cannot tell retroactively whether the app prefilled it or the user
+    typed into it. It is therefore treated as "unknown" and reported as
+    unsaved while it holds data — a reconnect must keep the live view rather
+    than rebuild it and silently drop whatever is inside.
+    """
 
     def __init__(self) -> None:
-        self._values: dict[int, Any] = {}
+        self._clean: dict[int, Any] = {}
+        self._unknown: set[int] = set()
 
     def capture(self, controls: Any) -> None:
         """Record the current input values as the clean, just-rendered state."""
-        self._values = collect_input_values(controls)
+        self._clean = collect_input_values(controls)
+        self._unknown.clear()
 
     def has_unsaved_input(self, controls: Any) -> bool:
-        """Return True when the live view holds input the user typed."""
-        return has_unsaved_input(self._values, controls)
+        """Return True when the live view holds input the user could lose."""
+        unsaved = False
+        for control in _iter_nested_controls(controls, set()):
+            if not is_user_input_control(control):
+                continue
+            control_id = id(control)
+            value = getattr(control, "value", None)
+
+            if control_id in self._unknown:
+                if _is_blank(value):
+                    # Emptied by the user: nothing left to protect.
+                    self._unknown.discard(control_id)
+                    self._clean[control_id] = value
+                    continue
+                unsaved = True
+                continue
+
+            if control_id not in self._clean:
+                # First observation after the render. Record it so later
+                # observations compare normally instead of guessing again.
+                self._clean[control_id] = value
+                if not _is_blank(value):
+                    self._unknown.add(control_id)
+                    unsaved = True
+                continue
+
+            if _is_blank(value):
+                continue
+            if value != self._clean[control_id]:
+                unsaved = True
+        return unsaved
 
     def track(self, render_view: Callable[..., Any]) -> Callable[..., Any]:
         """Decorate a router renderer so every rendered view seeds a baseline."""
@@ -175,7 +192,8 @@ class ViewInputBaseline:
 
     def reset(self) -> None:
         """Forget the recorded baseline."""
-        self._values.clear()
+        self._clean.clear()
+        self._unknown.clear()
 
 
 class SessionReconnectController:

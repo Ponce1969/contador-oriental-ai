@@ -350,7 +350,8 @@ async def main(page: ft.Page):
                 )
                 if target_route is None:
                     logger.info(
-                        "[MAIN] Unsaved input on route=%s; keeping the live view",
+                        "[MAIN] Pending or unknown input on route=%s; "
+                        "keeping the live view",
                         current_route,
                     )
                     _notify_reconnect_preserved(page)
