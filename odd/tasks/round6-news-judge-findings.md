@@ -77,3 +77,16 @@ JD-A-002 = JD-B-007 are the same findings reported by both judges; frozen once e
 Frozen severe ledger SHA-256 (JD-B-001 row only): b50db482900a310e1dd49408d3e832741004a9bc8da5dd19604a53327dd16b4c
 Target tree: 7b3252b. Branch: fix/round6-news-judge-findings. Writers run sequentially (T1 and T2
 both touch core/session_lifecycle.py). Tests: real PostgreSQL per-test transaction rollback.
+L4 (execution + verdict, 2026-12-02): all five fixes landed on fix/round6-news-judge-findings.
+T1 (S1) committed as 6c21e63 after the jd-fix-agent batch; the scoped re-judge returned
+`corroborated` because the ticket/invoice CONFIRM fields are built after the render, so the
+render-time baseline missed them — round 2 of 2 (6a2f052) treats late-appearing controls as
+unknown state and skips the resync while they hold a value; re-judge then returned `verified`.
+T2 (S2) 80e2a43, T3-T5 (S3-S5) 5352930. Final verification: 785 passed (target tree 7b3252b
+had 750). JUDGMENT: APPROVED (no severe rows survive).
+Accepted trade-off recorded: the unknown-state rule is deliberately conservative — a view that
+builds an editable control with a value after its render skips one resync and shows the
+reconnected snackbar instead of repainting; ordinary navigations still reset to the clean path.
+The four judge SUGGESTIONS stay in the backlog: heartbeat silent no-op (JD-B-006), RSS size cap
++ hardened parser (JD-B-008), missing AGENTS spec entry for the news feature (JD-B-009), and the
+watchful eyes on financial new test coverage for scheduler wiring (JD-B-005 warning, unfixed).
