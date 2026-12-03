@@ -12,6 +12,7 @@ This file provides references to the specification documents for AI agents.
 | [IMPLEMENTATION_SPEC.md](AGENTS/IMPLEMENTATION_SPEC.md) | OCR flow, AI system, database schema |
 | [INSTALLMENT_EXPENSES_SPEC.md](AGENTS/INSTALLMENT_EXPENSES_SPEC.md) | Credit card installment tracking feature |
 | [ROADMAP_PAGOS_Y_BANCOS.md](AGENTS/ROADMAP_PAGOS_Y_BANCOS.md) | Roadmap de pagos y bancos: principios y fases futuras |
+| [SPENDABLE_MARGIN_SPEC.md](AGENTS/SPENDABLE_MARGIN_SPEC.md) | Margen disponible hasta el próximo ingreso y equivalente diario |
 | [PWA_SPEC.md](AGENTS/PWA_SPEC.md) | Progressive Web App & mobile/desktop branding spec |
 | [LABOR_INCOME_SPEC.md](AGENTS/LABOR_INCOME_SPEC.md) | Uruguayan labor regimes, aguinaldos, and income modes spec |
 | [FINE_TUNING_GUIDE.md](AGENTS/FINE_TUNING_GUIDE.md) | Gemma 2:2b Unsloth fine-tuning guide and workflow |
