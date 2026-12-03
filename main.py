@@ -11,6 +11,10 @@ from core.error_handler import GlobalErrorHandler
 from core.events import EventType, event_system
 from core.logger import get_logger
 from core.responsive import get_device_type
+from core.session_lifecycle import (
+    SessionReconnectController,
+    process_background_manager,
+)
 from core.sqlalchemy_session import create_tables
 from core.state import AppState
 
@@ -99,31 +103,19 @@ async def main(page: ft.Page):
         # Configurar icono personalizado de la aplicación (formato ICO para Windows)
         page.window.icon = "assets/icon-gastos.ico"
 
-        # Inicializar base de datos
-        create_tables()
-        logger.info("Base de datos inicializada")
-
-        # Activar memoria vectorial (Observer Pattern)
-        _setup_memory_observer()
-
-        # Iniciar scheduler de cotización USD/UYU en background
+        # Inicializar servicios globales una única vez por proceso
+        from core.session import cleanup_expired_sessions
         from services.infrastructure.exchange_rate_scheduler import (
             exchange_rate_scheduler,
         )
-
-        page.run_task(exchange_rate_scheduler)
-        logger.info("[EXCHANGE_RATE] Scheduler de cotización iniciado")
-
-        # Iniciar scheduler de noticias financieras curadas en background
         from services.infrastructure.financial_news_scheduler import (
             financial_news_scheduler,
         )
 
-        page.run_task(financial_news_scheduler)
-        logger.info("[FINANCIAL_NEWS] Scheduler de noticias financieras iniciado")
-
-        # Iniciar cleanup de sesiones abandonadas (evita memory leak)
-        from core.session import cleanup_expired_sessions
+        def _init_db_and_memory() -> None:
+            create_tables()
+            logger.info("Base de datos inicializada")
+            _setup_memory_observer()
 
         async def _session_cleanup_loop() -> None:
             while True:
@@ -138,7 +130,17 @@ async def main(page: ft.Page):
                 except Exception as exc:
                     logger.warning("[SESSION] Error en cleanup de sesiones: %s", exc)
 
-        page.run_task(_session_cleanup_loop)
+        if process_background_manager.start_once(
+            sync_initializers=[_init_db_and_memory],
+            async_tasks=[
+                exchange_rate_scheduler,
+                financial_news_scheduler,
+                _session_cleanup_loop,
+            ],
+            schedule_fn=lambda fn: asyncio.create_task(fn()),
+        ):
+            logger.info("[EXCHANGE_RATE] Scheduler de cotización iniciado")
+            logger.info("[FINANCIAL_NEWS] Scheduler de noticias financieras iniciado")
 
         # Banner de bienvenida
         def close_welcome_banner(e):
@@ -271,11 +273,16 @@ async def main(page: ft.Page):
             """Handle URL route changes from browser navigation."""
             _navigate_to_route(e.route)
 
-        _is_ready = False
+        lifecycle = SessionReconnectController()
+
+        def on_disconnect(e: ft.ControlEvent | None = None) -> None:
+            """Pause session heartbeat while WebSocket transport is disconnected."""
+            lifecycle.handle_disconnect()
+            logger.debug("[MAIN] Client WebSocket disconnected")
 
         def on_connect(e: ft.ControlEvent | None = None) -> None:
-            """Handle client connection/reconnection (e.g. from voice recorder)."""
-            if not _is_ready:
+            """Handle client connection/reconnection and resync current view."""
+            if not lifecycle.should_resync_on_connect():
                 logger.debug("[MAIN] Startup in progress; skipping initial on_connect")
                 return
 
@@ -307,27 +314,49 @@ async def main(page: ft.Page):
                     expenses_view.voice_handler.start_pending_recovery(voice_sess)
                 else:
                     _navigate_to_route(current_route or "/expenses")
+            else:
+                target_route = lifecycle.resolve_reconnect_route(
+                    router.current_route,
+                    current_route,
+                )
+                logger.info(
+                    "[MAIN] Resyncing route on WebSocket reconnect: %s",
+                    target_route,
+                )
+                _navigate_to_route(target_route)
 
         page.on_resize = on_resize
         page.on_route_change = on_route_change
         page.on_connect = on_connect
+        page.on_disconnect = on_disconnect
         AppState.device = get_device_type(page.width or 1280)
+
+        heartbeat_control = ft.Container(
+            width=0,
+            height=0,
+            visible=False,
+            tooltip="hb-0",
+        )
+        if hasattr(page, "overlay") and isinstance(page.overlay, list):
+            page.overlay.append(heartbeat_control)
 
         # Navigate to the current URL (handles deep links correctly)
         # page.go triggers on_route_change which calls _navigate_to_route
         initial_route = page.route or "/login"
         _navigate_to_route(initial_route)
-        _is_ready = True
+        lifecycle.mark_ready()
 
         logger.info("Aplicação iniciada com sucesso")
 
-        async def _keepalive():
+        async def _keepalive() -> None:
             while True:
-                await asyncio.sleep(30)
                 try:
-                    page.update()
-                except Exception:
+                    await asyncio.sleep(25)
+                    lifecycle.send_heartbeat(heartbeat_control)
+                except asyncio.CancelledError:
                     break
+                except Exception as exc:
+                    logger.debug("[MAIN] Keepalive heartbeat skipped: %s", exc)
 
         if os.getenv("POSTGRES_HOST"):
             page.run_task(_keepalive)
