@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Coroutine, Iterator, Mapping
 from functools import wraps
 from threading import Lock
 from typing import Any
 
 import flet as ft
+
+logger = logging.getLogger(__name__)
 
 
 class ProcessBackgroundManager:
@@ -35,21 +38,29 @@ class ProcessBackgroundManager:
         with self._lock:
             if self._started:
                 return False
+
+            try:
+                for init_fn in sync_initializers:
+                    init_fn()
+            except Exception:
+                logger.exception(
+                    "Process background initialization failed; it will be retried"
+                )
+                raise
+
+            # Keep the lock across initialization and scheduling so concurrent
+            # sessions cannot both start the process-wide services.
             self._started = True
+            for task_factory in async_tasks:
+                if schedule_fn is not None:
+                    task = schedule_fn(task_factory)
+                else:
+                    task = asyncio.create_task(task_factory())
+                if isinstance(task, asyncio.Task):
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
 
-        for init_fn in sync_initializers:
-            init_fn()
-
-        for task_factory in async_tasks:
-            if schedule_fn is not None:
-                task = schedule_fn(task_factory)
-            else:
-                task = asyncio.create_task(task_factory())
-            if isinstance(task, asyncio.Task):
-                self._tasks.add(task)
-                task.add_done_callback(self._tasks.discard)
-
-        return True
+            return True
 
     def reset_for_tests(self) -> None:
         """Reset started state for isolated unit tests."""
