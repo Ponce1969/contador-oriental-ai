@@ -323,3 +323,90 @@ In Uruguay, purchases are billed according to the card's closing date:
 - First installment: July payment (closes June 10, pays July)
 
 **Implementation:** `mes_inicio_pago` field allows user to specify which month the first payment is due, rather than assuming the next month automatically.
+
+## Ciclo de vida de pago de una cuota (PROPUESTA — PENDIENTE DE APROBACIÓN)
+
+> Esta sección propone cambiar el significado de «pagada». No modifica el comportamiento existente ni se considera aprobada hasta que el dueño confirme las decisiones abiertas al final.
+
+### Problema
+
+Hoy una cuota se muestra como pagada por haber llegado a su fecha de vencimiento, aunque nadie haya declarado que la pagó. Esto contradice el propósito de un libro contable: sin conexión bancaria ni comprobante, «pagada» solo puede significar que el usuario lo declaró.
+
+La implementación vigente lo evidencia en estos lugares:
+
+- `models/installment_model.py:126-128`: `cuotas_pagadas_calculada` se define como «Cuotas pagadas automáticamente según fecha de vencimiento <= hoy» y delega en `cuotas_pagadas_a_fecha()` (`:102-107`).
+- `controllers/installment_controller.py:217`: el campo `pagada` se construye como `fecha_venc <= hoy`.
+- `views/pages/planes_view.py:95,277-281,333`: el texto «x/y cuotas», el cálculo del progreso y la barra usan `cuotas_pagadas_calculada`.
+
+La fecha de vencimiento informa cuándo vence la obligación; no demuestra que haya ocurrido un pago. Como el sistema no recibe confirmación de un banco, la fecha por sí sola no debe cambiar una cuota a `PAGADA`.
+
+### Estados propuestos
+
+El estado de cada cuota se deriva de la fecha de vencimiento y de la existencia de una declaración explícita:
+
+| Estado | Regla propuesta |
+|---|---|
+| `PENDIENTE` | No existe declaración y la fecha de vencimiento todavía no llegó (`fecha_vencimiento > hoy`). |
+| `VENCIDA_SIN_CONFIRMAR` | No existe declaración y la fecha de vencimiento llegó o pasó (`fecha_vencimiento <= hoy`). |
+| `PAGADA` | El usuario declaró expresamente esta cuota como pagada. La declaración tiene `fecha_declaracion`; este estado prevalece sobre la fecha de vencimiento. |
+
+Una cuota vencida puede declararse pagada después: se registra el instante real en que el usuario hizo la declaración, no se sustituye por la fecha de vencimiento. La declaración se puede deshacer («desmarcar»); al hacerlo, el estado vuelve a derivarse de la fecha de vencimiento (`PENDIENTE` o `VENCIDA_SIN_CONFIRMAR`).
+
+**Invariante:** ninguna cuota puede mostrarse como `PAGADA` sin una declaración explícita del usuario. Haber llegado la fecha de vencimiento nunca es suficiente.
+
+### Modelo de datos propuesto
+
+La tabla `installment_payments` ya existe y debe reutilizarse; no se propone una tabla paralela. Está declarada en `database/tables.py:380-402` y creada por `migrations/010_add_installment_system.py:33-65`. El código la usa mediante `InstallmentPaymentRepository` (`repositories/installment_repository.py:124-172`) y `InstallmentService.pagar_cuota()` (`services/domain/installment_service.py:236-265`), además del controller (`controllers/installment_controller.py:171-179`). Cada fila identifica una cuota por `installment_purchase_id` y `numero_cuota`; la restricción `uq_installment_number` ya impide duplicar esa pareja.
+
+La presencia de una fila de pago/declaración expresa el estado `PAGADA`; su ausencia, junto con la fecha de vencimiento, determina los otros dos estados. No se propone guardar además un booleano `pagada` o un estado redundante por cuota. La fila existente ya contiene `numero_cuota`, `monto_pagado`, `fecha_pago`, `expense_id` y `familia_id`, y tiene `created_at`; se propone agregar `fecha_declaracion TIMESTAMP` y exponerla también en el modelo `InstallmentPayment`, para distinguir claramente cuándo se lo comunicó el usuario de `fecha_pago` (que podría representar una fecha informada por el usuario).
+
+**Esquema orientativo — no crear todavía:** seguir el estilo de las migraciones planas de `migrations/`, con `up(db)` / `down(db)` y SQL por `db.execute` (como `migrations/010_add_installment_system.py`). En `up`, agregar la columna de forma aditiva, completar solo las filas ya registradas usando su `created_at` (o `fecha_pago` como respaldo si faltara) y luego aplicar `DEFAULT NOW()` y `NOT NULL` para declaraciones nuevas. No crear filas a partir de fechas de vencimiento. En `down`, retirar únicamente la columna agregada. El número de migración se decidiría al implementar. La decisión histórica (a/b) también debe definir cómo se recalculan los campos legados `cuotas_pagadas`, `completado` y `activo`; no deben copiarse a declaraciones a partir de fechas sin aprobación.
+
+La acción futura debe crear la declaración para la cuota seleccionada, no inferir que se pagó la siguiente cuota por el contador del plan. Al deshacerla se retiraría la declaración activa; la operación no debe borrar ni modificar el gasto programado de esa cuota. Las filas ya presentes en `installment_payments` se preservarían como registros explícitos existentes; su interpretación y fecha se deben confirmar como parte de la migración.
+
+### Migración de datos históricos — decisión abierta para el dueño
+
+Hay dos alternativas para las cuotas vencidas que no tienen un registro en `installment_payments`:
+
+1. **(a) Marcar como declaradas todas las cuotas ya vencidas.** Evita mostrar una gran cantidad de cuotas sin confirmar y reduce preguntas iniciales, pero convierte una inferencia por fecha en una declaración que el usuario quizá nunca hizo. Esta alternativa no es compatible con el invariante propuesto de no mostrar como pagada una cuota sin declaración explícita, salvo que el dueño apruebe esa excepción histórica.
+2. **(b) No inferir declaraciones por vencimiento.** Las cuotas pasadas sin registro aparecerían como `VENCIDA_SIN_CONFIRMAR`. Es la opción recomendada: conserva la verdad del libro y no perpetúa un historial potencialmente falso, aunque puede presentar muchas cuotas para revisar.
+
+Si se elige (b), ofrecer una revisión en lote de las cuotas vencidas sin confirmar: el usuario puede seleccionar una o varias y responder «¿Ya la pagaste?». Solo las seleccionadas se declaran pagadas y reciben su `fecha_declaracion` del momento de la confirmación; no se inventa una fecha anterior. Esta revisión no equivale a una transacción bancaria.
+
+### Impacto en cálculos
+
+- `cuotas_pagadas_calculada` debe contar las declaraciones explícitas, no las fechas de vencimiento. `cuotas_restantes` debe ser `numero_cuotas` menos esa cuenta. `cuotas_pagadas_a_fecha()` puede seguir ayudando a identificar cuotas vencidas, pero no puede alimentar el contador de pagadas. El campo persistido `cuotas_pagadas`, si se conserva, no puede ser una verdad paralela: deberá derivarse de las declaraciones o mantenerse sincronizado con ellas.
+- La propiedad actual `monto_restante` (`models/installment_model.py:130-136`) debe sumar los importes de todas las cuotas sin declarar, no únicamente las cuotas posteriores a un corte por fecha. **En el modelo actual no existe una propiedad `monto_pendiente`; el nombre vigente es `monto_restante`.**
+- `completado` / `activo`, si continúan representando el avance del pago, deben depender de si todas las cuotas tienen declaración explícita.
+- El progreso y el texto «x/y cuotas» de `views/pages/planes_view.py:95,277-281,333` deben contar solo declaraciones.
+- El flag `pagada` del resumen mensual en `controllers/installment_controller.py:195-218` debe representar una declaración, no una comparación de fechas; si hace falta, el resumen puede exponer también el estado `PENDIENTE` / `VENCIDA_SIN_CONFIRMAR` / `PAGADA`.
+- **No deben cambiar los totales mensuales de gastos:** una declaración o su deshacer no crea, modifica ni elimina filas de `expenses` ni altera sus snapshots. Los totales de gastos siguen basándose en `expenses`; el resumen de cuotas puede seguir mostrando el importe programado del mes independientemente del estado.
+- **Debe preservarse el invariante de espacios de cuota de la migración 028:** una fila de `expenses` por cada espacio `(installment_purchase_id, installment_number)` y ninguna duplicación, protegido por `uq_expenses_installment_slot` (`migrations/028_installments_single_source_of_truth.py:164-179`). La cantidad de filas y la suma de sus importes deben seguir correspondiendo a `numero_cuotas` y `monto_total` (`:774-788`). Declarar o deshacer un pago no altera esos gastos programados.
+
+### UI propuesta
+
+- Una cuota futura sin declaración muestra `Pendiente` y su vencimiento.
+- Una cuota cuyo vencimiento llegó o pasó y no tiene declaración muestra **«Vencida — ¿la pagaste?»** con una acción de un toque para declararla.
+- Una cuota declarada muestra **«Pagada — declarada el [fecha/hora]»** y permite deshacer la declaración.
+- La revisión en lote para el historial vencido debe dejar claro qué cuotas se van a confirmar y registrar el momento de esa confirmación.
+- Estos controles solo registran lo que informa el usuario. Nada en el estado, el botón o el historial implica que la aplicación ejecutó, verificó o recibió una transacción bancaria.
+
+### Invariantes y tests requeridos (para implementar más adelante)
+
+- Una cuota sin declaración nunca se muestra como `PAGADA`, aunque su fecha de vencimiento haya pasado.
+- La misma cuota no puede declararse dos veces; la unicidad de `installment_purchase_id` + `numero_cuota` debe protegerse también en persistencia.
+- Deshacer una declaración devuelve la cuota al estado derivado de su vencimiento: `PENDIENTE` si aún no venció o `VENCIDA_SIN_CONFIRMAR` si ya venció.
+- Declarar o deshacer una cuota no modifica los totales mensuales de gastos ni los gastos/snapshots asociados.
+
+### Fuera de alcance
+
+La ejecución real de pagos, la integración bancaria, la conciliación y la importación de movimientos bancarios quedan fuera de esta propuesta. Se remite a `AGENTS/ROADMAP_PAGOS_Y_BANCOS.md` para el roadmap correspondiente; ese documento no forma parte de este cambio.
+
+### Preguntas abiertas para el dueño
+
+1. ¿Se aprueba el invariante de que solo una declaración explícita puede mostrar una cuota como pagada?
+2. ¿Qué opción se elige para las cuotas históricas vencidas sin registro: (a) marcarlas como declaradas por vencimiento, aceptando la excepción descrita, o (b) dejarlas `VENCIDA_SIN_CONFIRMAR` y ofrecer la revisión en lote? La recomendación de esta propuesta es (b).
+3. ¿Las filas existentes de `installment_payments`, creadas por el flujo `pagar_cuota`, se aceptan como declaraciones explícitas y deben conservarse con su `created_at` como fecha inicial de declaración?
+4. ¿`fecha_pago` debe seguir representando la fecha de pago que informa el usuario, separada de `fecha_declaracion`, o se quiere registrar únicamente el momento de la declaración?
+5. Al deshacer, ¿se elimina la declaración activa o se conserva un historial de declaraciones y desmarcados? En ambos casos, el gasto mensual debe permanecer intacto.
+6. ¿Se permitirá declarar pagada una cuota antes de su vencimiento, y la acción en lote debe aplicarse solo a cuotas seleccionadas o a todas las vencidas de un plan?
