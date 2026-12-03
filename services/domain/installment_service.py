@@ -4,6 +4,7 @@ Service para gestión de compras en cuotas
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
@@ -13,6 +14,7 @@ from models.categories import PaymentMethod
 from models.errors import DatabaseError, ValidationError
 from models.expense_model import Expense
 from models.installment_model import (
+    InstallmentCuotaEstado,
     InstallmentPayment,
     InstallmentPurchase,
     add_months,
@@ -132,9 +134,6 @@ class InstallmentService:
         due_dates = [add_months(start_month, i) for i in range(numero_cuotas)]
         fecha_ultima = due_dates[-1]
         today = ref_date or date.today()
-        paid_count = sum(1 for d in due_dates if d <= today)
-        is_completed = paid_count >= numero_cuotas
-
         purchase = InstallmentPurchase(
             expense_id=None,
             familia_id=int(getattr(expense, "familia_id", 0) or 0),
@@ -142,13 +141,14 @@ class InstallmentService:
             monto_total=monto_total_final,
             currency=expense.currency,
             numero_cuotas=numero_cuotas,
-            cuotas_pagadas=paid_count,
+            cuotas_pagadas=0,
+            numeros_cuotas_declaradas=set(),
             monto_por_cuota=cuota_base,
             fecha_compra=expense.fecha,
             mes_inicio_pago=start_month,
             fecha_ultima_cuota=fecha_ultima,
-            activo=not is_completed,
-            completado=is_completed,
+            activo=True,
+            completado=False,
             vectorizado=False,
             descripcion=expense.descripcion,
             categoria=expense.categoria,
@@ -233,53 +233,266 @@ class InstallmentService:
 
         return Ok(affected_months)
 
-    def pagar_cuota(
-        self, purchase_id: int, fecha_pago: date | None = None
+    def _sync_payment_state(
+        self, purchase: InstallmentPurchase, payments: Iterable[InstallmentPayment]
+    ) -> bool:
+        """Actualizar el estado en memoria usando las declaraciones existentes."""
+        previous_state = (
+            purchase.cuotas_pagadas,
+            set(purchase.numeros_cuotas_declaradas),
+            purchase.completado,
+            purchase.activo,
+        )
+        declared_numbers = {
+            payment.numero_cuota
+            for payment in payments
+            if 1 <= payment.numero_cuota <= purchase.numero_cuotas
+        }
+        purchase.numeros_cuotas_declaradas = declared_numbers
+        purchase.cuotas_pagadas = len(declared_numbers)
+        purchase.completado = len(declared_numbers) >= purchase.numero_cuotas
+        purchase.activo = not purchase.completado
+        return previous_state != (
+            purchase.cuotas_pagadas,
+            declared_numbers,
+            purchase.completado,
+            purchase.activo,
+        )
+
+    @staticmethod
+    def _is_duplicate_declaration_error(error: object) -> bool:
+        message = str(error).lower()
+        return any(
+            marker in message
+            for marker in (
+                "uq_installment_number",
+                "unique constraint",
+                "uniqueviolation",
+            )
+        )
+
+    def obtener_estado_cuotas(
+        self, purchase_id: int, ref_date: date | None = None
+    ) -> list[InstallmentCuotaEstado]:
+        """Calcular los estados por cuota exclusivamente desde las declaraciones."""
+        purchase_result = self._purchase_repo.get_by_id(purchase_id)
+        if isinstance(purchase_result, Err):
+            return []
+
+        purchase = purchase_result.ok()
+        payments = list(self._payment_repo.get_by_purchase(purchase_id))
+        if self._sync_payment_state(purchase, payments):
+            self._purchase_repo.update(purchase)
+        payments_by_number = {payment.numero_cuota: payment for payment in payments}
+        hoy = ref_date or date.today()
+        states: list[InstallmentCuotaEstado] = []
+
+        for numero_cuota in range(1, purchase.numero_cuotas + 1):
+            payment = payments_by_number.get(numero_cuota)
+            fecha_vencimiento = purchase.fecha_cuota(numero_cuota)
+            if payment is not None:
+                estado = "PAGADA"
+            elif fecha_vencimiento <= hoy:
+                estado = "VENCIDA_SIN_CONFIRMAR"
+            else:
+                estado = "PENDIENTE"
+            states.append(
+                InstallmentCuotaEstado(
+                    numero_cuota=numero_cuota,
+                    monto_cuota=purchase.monto_cuota(numero_cuota),
+                    fecha_vencimiento=fecha_vencimiento,
+                    estado=estado,
+                    fecha_pago=payment.fecha_pago if payment is not None else None,
+                )
+            )
+        return states
+
+    def declarar_pago_cuota(
+        self,
+        purchase_id: int,
+        numero_cuota: int,
+        fecha_pago: date | None = None,
     ) -> Result[InstallmentPayment, ValidationError | DatabaseError]:
-        """Registrar el pago de una cuota (compatibilidad con flujos legacy/tests)."""
+        """Declarar una cuota específica, con fecha real por defecto a hoy."""
+        result = self.declarar_pagos_cuotas(
+            purchase_id, [numero_cuota], fecha_pago=fecha_pago
+        )
+        if isinstance(result, Err):
+            return result
+        return Ok(result.ok()[0])
+
+    def declarar_pagos_cuotas(
+        self,
+        purchase_id: int,
+        numeros_cuotas: Iterable[int],
+        fecha_pago: date | None = None,
+    ) -> Result[list[InstallmentPayment], ValidationError | DatabaseError]:
+        """Declarar varias cuotas de un plan en una única transacción."""
         purchase_result = self._purchase_repo.get_by_id(purchase_id)
         if isinstance(purchase_result, Err):
             return purchase_result
-
         purchase = purchase_result.ok()
 
-        if purchase.completado:
-            return Err(ValidationError("Esta compra ya está completamente pagada"))
+        try:
+            requested_numbers = list(numeros_cuotas)
+        except TypeError:
+            return Err(
+                ValidationError("Debe indicar una colección de números de cuota")
+            )
+        if not requested_numbers:
+            return Err(ValidationError("Debe indicar al menos una cuota"))
+        if any(
+            not isinstance(number, int) or isinstance(number, bool)
+            for number in requested_numbers
+        ):
+            return Err(ValidationError("El número de cuota debe ser un entero"))
+        if len(set(requested_numbers)) != len(requested_numbers):
+            return Err(
+                ValidationError("No se puede repetir una cuota en la declaración")
+            )
+        invalid_numbers = [
+            number
+            for number in requested_numbers
+            if number < 1 or number > purchase.numero_cuotas
+        ]
+        if invalid_numbers:
+            return Err(
+                ValidationError(f"Número de cuota fuera de rango: {invalid_numbers[0]}")
+            )
 
-        numero_cuota = purchase.cuotas_pagadas + 1
-        monto_pagado = purchase.monto_cuota(numero_cuota)
+        existing_payments = list(self._payment_repo.get_by_purchase(purchase_id))
+        existing_numbers = {payment.numero_cuota for payment in existing_payments}
+        already_declared = sorted(existing_numbers.intersection(requested_numbers))
+        if already_declared:
+            return Err(
+                ValidationError(
+                    f"La cuota {already_declared[0]} ya tiene una declaración de pago"
+                )
+            )
 
-        if fecha_pago is None:
-            fecha_pago = date.today()
+        declared_on = fecha_pago or date.today()
+        transaction = self._payment_repo.session.begin_nested()
+        created_payments: list[InstallmentPayment] = []
+        try:
+            for numero_cuota in sorted(requested_numbers):
+                payment = InstallmentPayment(
+                    installment_purchase_id=purchase_id,
+                    familia_id=purchase.familia_id,
+                    numero_cuota=numero_cuota,
+                    monto_pagado=purchase.monto_cuota(numero_cuota),
+                    fecha_pago=declared_on,
+                )
+                payment_result = self._payment_repo.add(payment)
+                if isinstance(payment_result, Err):
+                    transaction.rollback()
+                    error = payment_result.err()
+                    if self._is_duplicate_declaration_error(error):
+                        return Err(
+                            ValidationError(
+                                "Una o más cuotas ya tienen una declaración de pago"
+                            )
+                        )
+                    return payment_result
+                created_payments.append(payment_result.ok())
 
-        payment = InstallmentPayment(
-            installment_purchase_id=purchase_id,
-            familia_id=purchase.familia_id,
-            numero_cuota=numero_cuota,
-            monto_pagado=monto_pagado,
-            fecha_pago=fecha_pago,
+            self._sync_payment_state(purchase, [*existing_payments, *created_payments])
+            update_result = self._purchase_repo.update(purchase)
+            if isinstance(update_result, Err):
+                transaction.rollback()
+                return update_result
+            transaction.commit()
+            return Ok(created_payments)
+        except Exception as exc:
+            if transaction.is_active:
+                transaction.rollback()
+            if self._is_duplicate_declaration_error(exc):
+                return Err(
+                    ValidationError(
+                        "Una o más cuotas ya tienen una declaración de pago"
+                    )
+                )
+            return Err(DatabaseError(message=f"Error al declarar pago: {exc}"))
+
+    def deshacer_pago_cuota(
+        self, purchase_id: int, numero_cuota: int
+    ) -> Result[None, ValidationError | DatabaseError]:
+        """Eliminar una declaración concreta y sincronizar el contador del plan."""
+        purchase_result = self._purchase_repo.get_by_id(purchase_id)
+        if isinstance(purchase_result, Err):
+            return purchase_result
+        purchase = purchase_result.ok()
+        if numero_cuota < 1 or numero_cuota > purchase.numero_cuotas:
+            return Err(
+                ValidationError(f"Número de cuota fuera de rango: {numero_cuota}")
+            )
+        if (
+            self._payment_repo.get_by_purchase_and_number(purchase_id, numero_cuota)
+            is None
+        ):
+            return Err(
+                ValidationError("La cuota no tiene una declaración para deshacer")
+            )
+
+        transaction = self._payment_repo.session.begin_nested()
+        try:
+            if not self._payment_repo.delete_by_purchase_and_number(
+                purchase_id, numero_cuota
+            ):
+                transaction.rollback()
+                return Err(
+                    ValidationError("La cuota no tiene una declaración para deshacer")
+                )
+            remaining_payments = list(self._payment_repo.get_by_purchase(purchase_id))
+            self._sync_payment_state(purchase, remaining_payments)
+            update_result = self._purchase_repo.update(purchase)
+            if isinstance(update_result, Err):
+                transaction.rollback()
+                return update_result
+            transaction.commit()
+            return Ok(None)
+        except Exception as exc:
+            if transaction.is_active:
+                transaction.rollback()
+            return Err(DatabaseError(message=f"Error al deshacer declaración: {exc}"))
+
+    def pagar_cuota(
+        self, purchase_id: int, fecha_pago: date | None = None
+    ) -> Result[InstallmentPayment, ValidationError | DatabaseError]:
+        """Compatibilidad: declarar la primera cuota todavía no declarada."""
+        purchase_result = self._purchase_repo.get_by_id(purchase_id)
+        if isinstance(purchase_result, Err):
+            return purchase_result
+        purchase = purchase_result.ok()
+        declared_numbers = {
+            payment.numero_cuota
+            for payment in self._payment_repo.get_by_purchase(purchase_id)
+        }
+        numero_cuota = next(
+            (
+                number
+                for number in range(1, purchase.numero_cuotas + 1)
+                if number not in declared_numbers
+            ),
+            None,
         )
-
-        payment_result = self._payment_repo.add(payment)
-        if isinstance(payment_result, Err):
-            return payment_result
-
-        purchase.cuotas_pagadas = numero_cuota
-        if purchase.cuotas_pagadas >= purchase.numero_cuotas:
-            purchase.completado = True
-            purchase.activo = False
-
-        self._purchase_repo.update(purchase)
-
-        return payment_result
+        if numero_cuota is None:
+            return Err(ValidationError("Esta compra ya está completamente pagada"))
+        return self.declarar_pago_cuota(purchase_id, numero_cuota, fecha_pago)
 
     def get_pending(self) -> list[InstallmentPurchase]:
-        """Obtener compras con cuotas pendientes."""
-        return list(self._purchase_repo.get_pending())
+        """Obtener compras con cuotas que aún no tienen declaración."""
+        return [
+            purchase for purchase in self.get_all() if not purchase.esta_completado()
+        ]
 
     def get_all(self) -> list[InstallmentPurchase]:
-        """Obtener todas las compras en cuotas de la familia."""
-        return list(self._purchase_repo.get_all())
+        """Obtener planes y reconciliar su contador con las declaraciones."""
+        purchases = list(self._purchase_repo.get_all())
+        for purchase in purchases:
+            payments = self._payment_repo.get_by_purchase(purchase.id)
+            if self._sync_payment_state(purchase, payments):
+                self._purchase_repo.update(purchase)
+        return purchases
 
     def get_payment_history(self, purchase_id: int) -> list[InstallmentPayment]:
         """Obtener historial de pagos de una compra."""

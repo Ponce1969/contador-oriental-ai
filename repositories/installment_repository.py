@@ -23,6 +23,16 @@ class InstallmentPurchaseRepository(
         super().__init__(session, InstallmentPurchaseTable, familia_id)
 
     def _to_domain(self, table_row: InstallmentPurchaseTable) -> InstallmentPurchase:
+        declared_numbers = {
+            number
+            for (number,) in self.session.query(InstallmentPaymentTable.numero_cuota)
+            .filter(
+                InstallmentPaymentTable.installment_purchase_id == table_row.id,
+                InstallmentPaymentTable.familia_id == table_row.familia_id,
+            )
+            .all()
+            if 1 <= number <= table_row.numero_cuotas
+        }
         return InstallmentPurchase(
             id=table_row.id,
             expense_id=table_row.expense_id,
@@ -32,6 +42,7 @@ class InstallmentPurchaseRepository(
             currency=table_row.currency,
             numero_cuotas=table_row.numero_cuotas,
             cuotas_pagadas=table_row.cuotas_pagadas,
+            numeros_cuotas_declaradas=declared_numbers,
             monto_por_cuota=table_row.monto_por_cuota,
             fecha_compra=table_row.fecha_compra,
             mes_inicio_pago=table_row.mes_inicio_pago,
@@ -93,11 +104,8 @@ class InstallmentPurchaseRepository(
         table_row.notas = entity.notas
 
     def get_pending(self) -> Sequence[InstallmentPurchase]:
-        """Obtener compras con cuotas pendientes según fecha de vencimiento."""
-        query = self.session.query(self.table_model).filter(
-            self.table_model.activo.is_(True),
-            self.table_model.completado.is_(False),
-        )
+        """Obtener compras que todavía tienen cuotas sin declarar."""
+        query = self.session.query(self.table_model)
         query = self._filter_by_family(query)
         rows = query.all()
         return [
@@ -157,16 +165,40 @@ class InstallmentPaymentRepository(
         pass  # Payments are immutable once created
 
     def get_by_purchase(self, purchase_id: int) -> Sequence[InstallmentPayment]:
-        """Obtener todos los pagos de una compra en cuotas"""
+        """Obtener todos los pagos de una compra en cuotas."""
+        query = self.session.query(self.table_model).filter(
+            self.table_model.installment_purchase_id == purchase_id
+        )
+        query = self._filter_by_family(query)
         return [
             self._to_domain(row)
-            for row in (
-                self.session.query(self.table_model)
-                .filter(
-                    self.table_model.installment_purchase_id == purchase_id,
-                    self.table_model.familia_id == self.familia_id,
-                )
-                .order_by(self.table_model.numero_cuota)
-                .all()
-            )
+            for row in query.order_by(self.table_model.numero_cuota).all()
         ]
+
+    def get_by_purchase_and_number(
+        self, purchase_id: int, numero_cuota: int
+    ) -> InstallmentPayment | None:
+        """Obtener una declaración por plan y número de cuota."""
+        query = self.session.query(self.table_model).filter(
+            self.table_model.installment_purchase_id == purchase_id,
+            self.table_model.numero_cuota == numero_cuota,
+        )
+        query = self._filter_by_family(query)
+        row = query.first()
+        return self._to_domain(row) if row is not None else None
+
+    def delete_by_purchase_and_number(
+        self, purchase_id: int, numero_cuota: int
+    ) -> bool:
+        """Eliminar una declaración concreta sin tocar las demás."""
+        query = self.session.query(self.table_model).filter(
+            self.table_model.installment_purchase_id == purchase_id,
+            self.table_model.numero_cuota == numero_cuota,
+        )
+        query = self._filter_by_family(query)
+        row = query.first()
+        if row is None:
+            return False
+        self.session.delete(row)
+        self.session.flush()
+        return True

@@ -1,8 +1,8 @@
 """
 Tests comprehensivos para Opción B de cuotas:
 - Fuente única de verdad en `expenses`
-- Estado automático por fecha (<= hoy Pagada, > hoy Pendiente)
-- Inclusión presupuestaria total (pagadas y pendientes)
+- Pendiente presupuestario del gasto programado según fecha
+- Estado de pago separado de la fecha de vencimiento
 - Creación atómica, redondeo exacto, eliminación de plan, hogar compartido
 - Migración 028 idempotente, sin pérdida de datos y reversible
 """
@@ -69,7 +69,7 @@ class TestOptionBInstallments:
         assert plan.categoria == ExpenseCategory.HOGAR
         assert plan.subcategoria == "Electrodomésticos"
         assert plan.entorno == "campo"
-        assert plan.cuotas_pagadas == 3  # May, Jun, Jul <= 2026-07-15
+        assert plan.cuotas_pagadas == 0  # No hay declaraciones de pago
 
         # Mes de compra (abril): cero impacto
         assert exp_ctrl.get_total_by_month(2026, 4) == {}
@@ -171,7 +171,7 @@ class TestOptionBInstallments:
     def test_auto_status_by_date_and_full_budget_inclusion(
         self, db_session, setup_test_data
     ):
-        """Cuotas <= hoy son Pagada, > hoy Pendiente, y todas impactan presupuesto."""
+        """La fecha solo marca el gasto como pendiente; todas impactan presupuesto."""
         fid = setup_test_data["familia_id_1"]
         inst_ctrl = InstallmentController(session=db_session, familia_id=fid)
         exp_ctrl = ExpenseController(session=db_session, familia_id=fid)
@@ -203,16 +203,16 @@ class TestOptionBInstallments:
         assert isinstance(res, Ok)
         plan = res.ok()
 
-        # Cuota 1 (mes anterior): fecha <= today -> Pagada
-        # Cuota 2 (mes actual, día <= today.day): fecha <= today -> Pagada
-        # Cuota 3 (mes siguiente): fecha > today -> Pendiente
+        # La fecha de vencimiento actualiza el indicador presupuestario del gasto,
+        # pero no crea declaraciones de pago.
+        assert plan.cuotas_pagadas == 0
         cuotas = ExpenseRepository(db_session, fid).get_by_installment_purchase(plan.id)
         assert len(cuotas) == 3
         assert cuotas[0].esta_pendiente is False
         assert cuotas[1].esta_pendiente is False
         assert cuotas[2].esta_pendiente is True
 
-        # Todas (pagadas y pendientes) suman $3.000 en su mes en todos los módulos
+        # Todos los gastos programados suman $3.000 en su mes en todos los módulos
         for cuota in cuotas:
             y, m = cuota.fecha.year, cuota.fecha.month
             assert exp_ctrl.get_total_by_month(y, m)["UYU"] == Decimal("3000.00")

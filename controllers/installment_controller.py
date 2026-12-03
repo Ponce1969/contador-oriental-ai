@@ -17,6 +17,7 @@ from models.categories import PaymentMethod
 from models.errors import AppError
 from models.expense_model import Expense
 from models.installment_model import (
+    InstallmentCuotaEstado,
     InstallmentPayment,
     InstallmentPurchase,
     add_months,
@@ -171,52 +172,120 @@ class InstallmentController(BaseController):
     def pagar_cuota(
         self, purchase_id: int, fecha_pago: date | None = None
     ) -> Result[InstallmentPayment, AppError]:
-        """Pagar una cuota de una compra"""
+        """Compatibilidad: declarar la primera cuota todavía no declarada."""
         with self._get_session() as session:
             purchase_repo = InstallmentPurchaseRepository(session, self._familia_id)
             payment_repo = InstallmentPaymentRepository(session, self._familia_id)
             service = InstallmentService(purchase_repo, payment_repo)
             return service.pagar_cuota(purchase_id, fecha_pago)
 
+    def declarar_pago_cuota(
+        self,
+        purchase_id: int,
+        numero_cuota: int,
+        fecha_pago: date | None = None,
+    ) -> Result[InstallmentPayment, AppError]:
+        """Registrar que el usuario declaró pagada una cuota específica."""
+        with self._get_session() as session:
+            service = InstallmentService(
+                InstallmentPurchaseRepository(session, self._familia_id),
+                InstallmentPaymentRepository(session, self._familia_id),
+            )
+            return service.declarar_pago_cuota(purchase_id, numero_cuota, fecha_pago)
+
+    def declarar_pagos_cuotas(
+        self,
+        purchase_id: int,
+        numeros_cuotas: list[int] | set[int] | tuple[int, ...],
+        fecha_pago: date | None = None,
+    ) -> Result[list[InstallmentPayment], AppError]:
+        """Declarar varias cuotas del mismo plan de forma atómica."""
+        with self._get_session() as session:
+            service = InstallmentService(
+                InstallmentPurchaseRepository(session, self._familia_id),
+                InstallmentPaymentRepository(session, self._familia_id),
+            )
+            return service.declarar_pagos_cuotas(
+                purchase_id, numeros_cuotas, fecha_pago
+            )
+
+    def deshacer_pago_cuota(
+        self, purchase_id: int, numero_cuota: int
+    ) -> Result[None, AppError]:
+        """Retirar una declaración específica sin alterar el gasto asociado."""
+        with self._get_session() as session:
+            service = InstallmentService(
+                InstallmentPurchaseRepository(session, self._familia_id),
+                InstallmentPaymentRepository(session, self._familia_id),
+            )
+            return service.deshacer_pago_cuota(purchase_id, numero_cuota)
+
+    def obtener_estado_cuotas(
+        self, purchase_id: int, ref_date: date | None = None
+    ) -> list[InstallmentCuotaEstado]:
+        """Obtener el estado por cuota usando las declaraciones guardadas."""
+        with self._get_session() as session:
+            service = InstallmentService(
+                InstallmentPurchaseRepository(session, self._familia_id),
+                InstallmentPaymentRepository(session, self._familia_id),
+            )
+            return service.obtener_estado_cuotas(purchase_id, ref_date)
+
     def obtener_cuotas_pendientes(self) -> list[InstallmentPurchase]:
-        """Obtener lista de compras con cuotas pendientes"""
+        """Obtener planes con cuotas que aún no tienen declaración."""
         with self._get_session() as session:
             repo = InstallmentPurchaseRepository(session, self._familia_id)
-            service = InstallmentService(repo, InstallmentPaymentRepository(session))
+            payment_repo = InstallmentPaymentRepository(session, self._familia_id)
+            service = InstallmentService(repo, payment_repo)
             return service.get_pending()
 
     def obtener_todos_los_planes(self) -> list[InstallmentPurchase]:
         """Obtener todas las compras en cuotas de la familia."""
         with self._get_session() as session:
             repo = InstallmentPurchaseRepository(session, self._familia_id)
-            service = InstallmentService(repo, InstallmentPaymentRepository(session))
+            payment_repo = InstallmentPaymentRepository(session, self._familia_id)
+            service = InstallmentService(repo, payment_repo)
             return service.get_all()
 
     def obtener_resumen_mes(
         self, anio: int, mes: int, ref_date: date | None = None
     ) -> dict[str, Any]:
-        """Resumen de cuotas correspondientes a un mes/año específico."""
+        """Resumen de cuotas con importe programado y estado declarado."""
         hoy = ref_date or date.today()
-        planes = self.obtener_todos_los_planes()
         totales: dict[str, Decimal] = {}
         items: list[dict[str, Any]] = []
 
-        for plan in planes:
-            match = plan.cuota_en_mes(anio, mes)
-            if match is None:
-                continue
-            numero_cuota, monto_cuota, fecha_venc = match
-            ccy = getattr(plan, "currency", "UYU") or "UYU"
-            totales[ccy] = totales.get(ccy, Decimal("0")) + monto_cuota
-            items.append(
-                {
-                    "purchase": plan,
-                    "numero_cuota": numero_cuota,
-                    "monto_cuota": monto_cuota,
-                    "fecha_vencimiento": fecha_venc,
-                    "pagada": fecha_venc <= hoy,
-                }
-            )
+        with self._get_session() as session:
+            purchase_repo = InstallmentPurchaseRepository(session, self._familia_id)
+            payment_repo = InstallmentPaymentRepository(session, self._familia_id)
+            service = InstallmentService(purchase_repo, payment_repo)
+
+            for plan in service.get_all():
+                match = plan.cuota_en_mes(anio, mes)
+                if match is None:
+                    continue
+                numero_cuota, monto_cuota, fecha_venc = match
+                payment = payment_repo.get_by_purchase_and_number(plan.id, numero_cuota)
+                estado = (
+                    "PAGADA"
+                    if payment is not None
+                    else ("VENCIDA_SIN_CONFIRMAR" if fecha_venc <= hoy else "PENDIENTE")
+                )
+                ccy = getattr(plan, "currency", "UYU") or "UYU"
+                totales[ccy] = totales.get(ccy, Decimal("0")) + monto_cuota
+                items.append(
+                    {
+                        "purchase": plan,
+                        "numero_cuota": numero_cuota,
+                        "monto_cuota": monto_cuota,
+                        "fecha_vencimiento": fecha_venc,
+                        "estado": estado,
+                        "pagada": payment is not None,
+                        "fecha_pago": (
+                            payment.fecha_pago if payment is not None else None
+                        ),
+                    }
+                )
 
         return {
             "totales_por_moneda": totales,

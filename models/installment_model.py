@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -40,6 +41,7 @@ class InstallmentPurchase(BaseModel):
     )
     numero_cuotas: int = Field(ge=1, le=48, description="Cantidad de cuotas (1 a 48)")
     cuotas_pagadas: int = Field(default=0, ge=0)
+    numeros_cuotas_declaradas: set[int] = Field(default_factory=set, exclude=True)
     monto_por_cuota: Decimal = Field(default=Decimal("0"), ge=0)
 
     # Fechas
@@ -107,8 +109,8 @@ class InstallmentPurchase(BaseModel):
         )
 
     def esta_completado(self, ref_date: date | None = None) -> bool:
-        """Indica si todas las cuotas del plan ya vencieron a la fecha."""
-        return self.cuotas_pagadas_a_fecha(ref_date) >= self.numero_cuotas
+        """Indica si todas las cuotas tienen una declaración de pago."""
+        return self.cuotas_pagadas_calculada >= self.numero_cuotas
 
     def cuota_en_mes(self, year: int, month: int) -> tuple[int, Decimal, date] | None:
         """Retorna (numero_cuota, monto, fecha_vencimiento) si hay cuota en ese mes."""
@@ -124,14 +126,19 @@ class InstallmentPurchase(BaseModel):
 
     @property
     def cuotas_pagadas_calculada(self) -> int:
-        """Cuotas pagadas automáticamente según fecha de vencimiento <= hoy."""
-        return self.cuotas_pagadas_a_fecha()
+        """Cantidad de declaraciones explícitas, no inferida por vencimientos."""
+        return len(self.numeros_cuotas_declaradas)
 
     @property
     def monto_restante(self) -> Decimal:
-        pagadas = self.cuotas_pagadas_calculada
+        """Suma los importes de las cuotas que no tienen declaración de pago."""
+        numeros_pagadas = self.numeros_cuotas_declaradas
         return sum(
-            (self.monto_cuota(n) for n in range(pagadas + 1, self.numero_cuotas + 1)),
+            (
+                self.monto_cuota(numero)
+                for numero in range(1, self.numero_cuotas + 1)
+                if numero not in numeros_pagadas
+            ),
             Decimal("0"),
         )
 
@@ -151,6 +158,16 @@ class InstallmentPayment(BaseModel):
 
     # Metadatos
     created_at: datetime | None = None
+
+
+class InstallmentCuotaEstado(BaseModel):
+    """Estado de una cuota, calculado a partir de su declaración explícita."""
+
+    numero_cuota: int
+    monto_cuota: Decimal
+    fecha_vencimiento: date
+    estado: Literal["PAGADA", "VENCIDA_SIN_CONFIRMAR", "PENDIENTE"]
+    fecha_pago: date | None = None
 
 
 class InstallmentSummary(BaseModel):
