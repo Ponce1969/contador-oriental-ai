@@ -21,6 +21,7 @@ class _StubInstallmentController:
         states: list[InstallmentCuotaEstado],
         *,
         bulk_result: Any = None,
+        state_result: Any = None,
     ) -> None:
         self.plan = plan
         self.states = states
@@ -31,6 +32,7 @@ class _StubInstallmentController:
         self.declare_calls: list[tuple[int, int, date | None]] = []
         self.undo_calls: list[tuple[int, int]] = []
         self.state_reads = 0
+        self.state_result = state_result
         self.monthly_items: list[dict[str, Any]] = []
 
     def obtener_todos_los_planes(self) -> list[InstallmentPurchase]:
@@ -46,9 +48,9 @@ class _StubInstallmentController:
             "items": self.monthly_items,
         }
 
-    def obtener_estado_cuotas(self, _purchase_id: int) -> list[InstallmentCuotaEstado]:
+    def obtener_estado_cuotas(self, _purchase_id: int):
         self.state_reads += 1
-        return self.states
+        return self.state_result if self.state_result is not None else Ok(self.states)
 
     def declarar_pago_cuota(self, purchase_id: int, numero_cuota: int, fecha_pago=None):
         self.declare_calls.append((purchase_id, numero_cuota, fecha_pago))
@@ -209,6 +211,22 @@ def test_plan_cuota_labels_distinguish_overdue_and_declared_payment_date() -> No
     assert "Vencida — ¿la pagaste?" in rendered_text
     assert "La marcaste pagada el 05/10/2024" in rendered_text
     assert "✅ Pagada" not in rendered_text
+
+
+def test_plan_state_read_error_shows_snackbar_without_fabricated_progress() -> None:
+    controller = _StubInstallmentController(
+        _make_plan(),
+        _make_states(),
+        state_result=Err(AppError("No se pudo leer el estado de cuotas")),
+    )
+
+    view, page = _make_plan_view(controller)
+
+    rendered_text = _texts(view._planes_column)
+    snackbar_text = [text for control in page.overlay for text in _texts(control)]
+    assert any("No se pudo leer el estado de cuotas" in text for text in snackbar_text)
+    assert "0/3 cuotas" not in rendered_text
+    assert "Compra de prueba" not in rendered_text
 
 
 def test_future_cuota_stays_pending_without_declare_or_bulk_actions() -> None:

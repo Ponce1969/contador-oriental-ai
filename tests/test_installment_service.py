@@ -6,10 +6,13 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from unittest.mock import Mock
 
 import pytest
+from result import Err
 
 from models.categories import ExpenseCategory, PaymentMethod
+from models.errors import DatabaseError
 from models.expense_model import Expense
 from models.installment_model import add_months
 from repositories.installment_repository import (
@@ -138,6 +141,20 @@ class TestInstallmentService:
         assert len(matched) == 1
         assert matched[0].nombre_tarjeta == "OCA Test Pending"
         assert matched[0].cuotas_pagadas == 0
+
+
+def test_obtener_estado_cuotas_propagates_purchase_repository_error():
+    error = DatabaseError("No se pudo leer el plan")
+    purchase_repo = Mock()
+    purchase_repo.get_by_id.return_value = Err(error)
+    payment_repo = Mock()
+    service = InstallmentService(purchase_repo, payment_repo)
+
+    result = service.obtener_estado_cuotas(999)
+
+    assert isinstance(result, Err)
+    assert result.err() is error
+    payment_repo.get_by_purchase.assert_not_called()
 
 
 class TestHelperFunctions:

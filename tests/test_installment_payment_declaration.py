@@ -47,10 +47,9 @@ def _crear_plan(
 
 
 def _estados(controller, purchase_id: int, ref_date: date):
-    return {
-        state.numero_cuota: state
-        for state in controller.obtener_estado_cuotas(purchase_id, ref_date=ref_date)
-    }
+    result = controller.obtener_estado_cuotas(purchase_id, ref_date=ref_date)
+    states = result.ok() if isinstance(result, Ok) else result
+    return {state.numero_cuota: state for state in states}
 
 
 def test_no_payment_rows_never_report_paid_even_for_old_due_dates(
@@ -69,25 +68,66 @@ def test_no_payment_rows_never_report_paid_even_for_old_due_dates(
         ),
         {"purchase_id": plan.id},
     )
-    summary = installment_controller.obtener_resumen_mes(
-        2010, 1, ref_date=date(2026, 12, 3)
-    )
-    item = next(item for item in summary["items"] if item["purchase"].id == plan.id)
-
-    assert item["pagada"] is False
-    assert item["estado"] == "VENCIDA_SIN_CONFIRMAR"
-    assert plan.cuotas_pagadas == 0
-    assert installment_controller.obtener_historial(plan.id) == []
-    states = _estados(installment_controller, plan.id, date(2026, 12, 3))
-    assert {state.estado for state in states.values()} == {"VENCIDA_SIN_CONFIRMAR"}
-    synchronized_counter = db_session.execute(
+    stored_before = db_session.execute(
         text(
             "SELECT cuotas_pagadas, completado, activo "
             "FROM installment_purchases WHERE id = :purchase_id"
         ),
         {"purchase_id": plan.id},
     ).one()
-    assert synchronized_counter == (0, False, True)
+    states = _estados(installment_controller, plan.id, date(2026, 12, 3))
+    loaded_plans = installment_controller.obtener_todos_los_planes()
+    summary = installment_controller.obtener_resumen_mes(
+        2010, 1, ref_date=date(2026, 12, 3)
+    )
+    item = next(item for item in summary["items"] if item["purchase"].id == plan.id)
+    stored_after = db_session.execute(
+        text(
+            "SELECT cuotas_pagadas, completado, activo "
+            "FROM installment_purchases WHERE id = :purchase_id"
+        ),
+        {"purchase_id": plan.id},
+    ).one()
+
+    assert item["pagada"] is False
+    assert item["estado"] == "VENCIDA_SIN_CONFIRMAR"
+    assert plan.cuotas_pagadas == 0
+    assert len(loaded_plans) == 1
+    assert installment_controller.obtener_historial(plan.id) == []
+    assert {state.estado for state in states.values()} == {"VENCIDA_SIN_CONFIRMAR"}
+    assert stored_before == (3, True, False)
+    assert stored_after == stored_before
+
+
+def test_declaration_reconciles_stale_counter_on_mutation(
+    db_session, installment_controller
+):
+    plan = _crear_plan(
+        installment_controller,
+        inicio=date(2010, 1, 1),
+        numero_cuotas=3,
+    )
+    db_session.execute(
+        text(
+            "UPDATE installment_purchases SET cuotas_pagadas = 3, activo = FALSE, "
+            "completado = TRUE WHERE id = :purchase_id"
+        ),
+        {"purchase_id": plan.id},
+    )
+
+    declared = installment_controller.declarar_pago_cuota(
+        plan.id, numero_cuota=2, fecha_pago=date(2026, 12, 3)
+    )
+    stored_after = db_session.execute(
+        text(
+            "SELECT cuotas_pagadas, completado, activo "
+            "FROM installment_purchases WHERE id = :purchase_id"
+        ),
+        {"purchase_id": plan.id},
+    ).one()
+
+    assert isinstance(declared, Ok)
+    assert stored_after == (1, False, True)
 
 
 def test_mixed_plan_state_uses_declarations_not_due_dates(installment_controller):

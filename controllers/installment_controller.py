@@ -222,8 +222,8 @@ class InstallmentController(BaseController):
 
     def obtener_estado_cuotas(
         self, purchase_id: int, ref_date: date | None = None
-    ) -> list[InstallmentCuotaEstado]:
-        """Obtener el estado por cuota usando las declaraciones guardadas."""
+    ) -> Result[list[InstallmentCuotaEstado], AppError]:
+        """Obtener el estado por cuota o propagar el error de lectura."""
         with self._get_session() as session:
             service = InstallmentService(
                 InstallmentPurchaseRepository(session, self._familia_id),

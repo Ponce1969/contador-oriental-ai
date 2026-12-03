@@ -273,16 +273,19 @@ class InstallmentService:
 
     def obtener_estado_cuotas(
         self, purchase_id: int, ref_date: date | None = None
-    ) -> list[InstallmentCuotaEstado]:
-        """Calcular los estados por cuota exclusivamente desde las declaraciones."""
+    ) -> Result[list[InstallmentCuotaEstado], DatabaseError]:
+        """Calcular los estados por cuota; los errores de lectura se propagan."""
         purchase_result = self._purchase_repo.get_by_id(purchase_id)
         if isinstance(purchase_result, Err):
-            return []
+            return purchase_result
 
-        purchase = purchase_result.ok()
-        payments = list(self._payment_repo.get_by_purchase(purchase_id))
-        if self._sync_payment_state(purchase, payments):
-            self._purchase_repo.update(purchase)
+        try:
+            purchase = purchase_result.ok()
+            payments = list(self._payment_repo.get_by_purchase(purchase_id))
+        except Exception as exc:
+            return Err(DatabaseError(message=f"Error al leer estado de cuotas: {exc}"))
+
+        self._sync_payment_state(purchase, payments)
         payments_by_number = {payment.numero_cuota: payment for payment in payments}
         hoy = ref_date or date.today()
         states: list[InstallmentCuotaEstado] = []
@@ -305,7 +308,7 @@ class InstallmentService:
                     fecha_pago=payment.fecha_pago if payment is not None else None,
                 )
             )
-        return states
+        return Ok(states)
 
     def declarar_pago_cuota(
         self,
@@ -486,12 +489,11 @@ class InstallmentService:
         ]
 
     def get_all(self) -> list[InstallmentPurchase]:
-        """Obtener planes y reconciliar su contador con las declaraciones."""
+        """Leer planes con progreso derivado en memoria desde las declaraciones."""
         purchases = list(self._purchase_repo.get_all())
         for purchase in purchases:
             payments = self._payment_repo.get_by_purchase(purchase.id)
-            if self._sync_payment_state(purchase, payments):
-                self._purchase_repo.update(purchase)
+            self._sync_payment_state(purchase, payments)
         return purchases
 
     def get_payment_history(self, purchase_id: int) -> list[InstallmentPayment]:

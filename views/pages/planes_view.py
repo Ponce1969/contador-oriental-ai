@@ -17,6 +17,7 @@ from controllers.installment_controller import InstallmentController
 from controllers.savings_goal_controller import SavingsGoalController
 from core.session import SessionManager
 from core.state import AppState
+from models.installment_model import InstallmentCuotaEstado
 from services.infrastructure.formatters import format_pesos
 from views.components.date_picker_manager import DatePickerManager
 from views.components.savings_goals_card import SavingsGoalsCard
@@ -241,6 +242,18 @@ class PlanesView:
             )
             return
 
+        estados_por_plan: dict[int, list[InstallmentCuotaEstado]] = {}
+        for plan in planes:
+            if plan.id is None:
+                continue
+            estado_result = self.controller.obtener_estado_cuotas(plan.id)
+            match estado_result:
+                case Ok(estados):
+                    estados_por_plan[plan.id] = estados
+                case Err(error):
+                    self._show_payment_error(error)
+                    return
+
         # ── Header: total del mes por moneda ──
         hoy = date.today()
         resumen_mes = self.controller.obtener_resumen_mes(
@@ -302,9 +315,7 @@ class PlanesView:
                 plan.fecha_ultima_cuota or plan.fecha_cuota(plan.numero_cuotas)
             ).strftime("%m/%Y")
             estados_cuotas = (
-                self.controller.obtener_estado_cuotas(plan.id)
-                if plan.id is not None
-                else []
+                estados_por_plan.get(plan.id, []) if plan.id is not None else []
             )
             seleccionadas = (
                 self._selected_cuotas.setdefault(plan.id, set())
