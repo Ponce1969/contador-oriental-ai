@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import flet as ft
 
+from flet_types.flet_types import CorrectSnackBar
 from models.financial_news_model import FinancialBrief, FinancialNewsCategory
 from views.components.financial_news_banner import (
     FinancialNewsBanner,
@@ -161,6 +162,33 @@ def test_banner_dismiss_current_invokes_callback_and_hides_when_empty() -> None:
     assert banner.visible is False
     assert banner.current_brief is None
     assert banner.content is None
+
+
+def test_banner_dismiss_failure_keeps_brief_and_shows_error() -> None:
+    page = SimpleNamespace(overlay=[], update=lambda: None)
+
+    class _PageAwareBanner(FinancialNewsBanner):
+        @property
+        def page(self) -> Any:
+            return page
+
+    brief = _make_brief(
+        brief_id=101,
+        category=FinancialNewsCategory.PATENTE,
+        headline="Primer aviso",
+    )
+    banner = _PageAwareBanner(briefs=[brief], on_dismiss=lambda _brief_id: False)
+
+    banner.dismiss_current()
+
+    assert banner.visible is True
+    assert banner.current_brief is not None
+    assert banner.current_brief.id == 101
+    assert len(page.overlay) == 1
+    snack_bar = page.overlay[0]
+    assert isinstance(snack_bar, CorrectSnackBar)
+    assert isinstance(snack_bar.content, ft.Text)
+    assert "No se pudo ocultar" in snack_bar.content.value
 
 
 def test_banner_compact_mobile_pill_renders_count_and_opens_all_view() -> None:

@@ -57,7 +57,8 @@ _CATEGORY_KEYWORDS: tuple[tuple[FinancialNewsCategory, tuple[str, ...]], ...] = 
             "usd",
             "inflacion",
             "ipc",
-            "real",
+            "real brasileno",
+            "real brasileiro",
         ),
     ),
     (
@@ -380,12 +381,14 @@ class FinancialNewsService:
         familia_id: int,
         now: datetime | None = None,
         limit: int = 3,
+        category: FinancialNewsCategory | None = None,
     ) -> Result[list[FinancialBrief], AppError]:
         """Return active, non-dismissed financial briefs for a family."""
         res = self._repository.list_active_briefs(
             familia_id=familia_id,
             now=now,
             limit=limit,
+            category=category,
         )
         if res.is_err():
             return Err(res.unwrap_err())

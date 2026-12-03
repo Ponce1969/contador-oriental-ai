@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 import flet as ft
 
+from flet_types.flet_types import CorrectSnackBar
 from models.financial_news_model import FinancialBrief, FinancialNewsCategory
 
 CATEGORY_LABELS: dict[FinancialNewsCategory, str] = {
@@ -76,7 +77,7 @@ class FinancialNewsBanner(ft.Container):
     def __init__(
         self,
         briefs: list[FinancialBrief] | None = None,
-        on_dismiss: Callable[[int], None] | None = None,
+        on_dismiss: Callable[[int], bool | None] | None = None,
         on_open_url: Callable[[str], None] | None = None,
         compact_mobile: bool = False,
         on_open_all: Callable[[], None] | None = None,
@@ -142,13 +143,35 @@ class FinancialNewsBanner(ft.Container):
         if brief is None:
             return
         if self._on_dismiss is not None and brief.id is not None:
-            self._on_dismiss(brief.id)
+            if self._on_dismiss(brief.id) is False:
+                self._show_dismiss_error()
+                return
 
         del self._briefs[self._index]
         if self._index >= len(self._briefs):
             self._index = 0
         self._render()
         self._safe_update()
+
+    def _show_dismiss_error(self) -> None:
+        try:
+            page = self.page
+            if page is None:
+                return
+            page.overlay.append(
+                CorrectSnackBar(
+                    content=ft.Text(
+                        value=(
+                            "❌ No se pudo ocultar la novedad financiera. "
+                            "Intentá nuevamente."
+                        )
+                    ),
+                    open=True,
+                )
+            )
+            page.update()
+        except (RuntimeError, AttributeError):
+            pass
 
     def open_url(self, url: str) -> None:
         """Open an attribution URL via injected handler or Flet page launcher."""

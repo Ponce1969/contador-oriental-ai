@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from core.sqlalchemy_session import get_db_session
-from models.financial_news_model import FinancialBrief
+from models.financial_news_model import FinancialBrief, FinancialNewsCategory
 from repositories.financial_news_repository import FinancialNewsRepository
 from services.domain.financial_news_service import FinancialNewsService
 
@@ -19,13 +19,18 @@ class FinancialNewsController:
         self,
         familia_id: int,
         limit: int = 3,
+        category: FinancialNewsCategory | None = None,
     ) -> list[FinancialBrief]:
         """Return up to `limit` active non-dismissed briefs for the dashboard."""
         try:
             with get_db_session() as session:
                 repo = FinancialNewsRepository(session)
                 service = FinancialNewsService(repository=repo, providers={})
-                res = service.get_active_briefs(familia_id=familia_id, limit=limit)
+                res = service.get_active_briefs(
+                    familia_id=familia_id,
+                    limit=limit,
+                    category=category,
+                )
                 if res.is_err():
                     logger.warning(
                         "[FINANCIAL_NEWS] Error loading briefs: %s",
@@ -41,9 +46,14 @@ class FinancialNewsController:
         self,
         familia_id: int,
         limit: int = 12,
+        category: FinancialNewsCategory | None = None,
     ) -> list[FinancialBrief]:
-        """Return extended list of active non-dismissed briefs for /noticias."""
-        return self.get_active_briefs(familia_id=familia_id, limit=limit)
+        """Return a bounded list of active briefs, optionally filtered by category."""
+        return self.get_active_briefs(
+            familia_id=familia_id,
+            limit=limit,
+            category=category,
+        )
 
     def dismiss_brief(self, familia_id: int, brief_id: int) -> bool:
         """Persist a family dismissal for a brief, returning True on success."""

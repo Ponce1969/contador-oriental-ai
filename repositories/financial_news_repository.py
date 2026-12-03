@@ -232,6 +232,7 @@ class FinancialNewsRepository:
         familia_id: int,
         now: datetime | None = None,
         limit: int = 5,
+        category: FinancialNewsCategory | None = None,
     ) -> Result[list[FinancialBrief], DatabaseError]:
         """List unexpired briefs for a family, excluding dismissed ones."""
         if limit <= 0:
@@ -249,13 +250,14 @@ class FinancialNewsRepository:
                 (FinancialBriefTable.official_url.isnot(None), 1),
                 else_=0,
             )
+            query = self.session.query(FinancialBriefTable).filter(
+                FinancialBriefTable.expires_at > ref_now,
+                ~FinancialBriefTable.id.in_(dismissed_ids),
+            )
+            if category is not None:
+                query = query.filter(FinancialBriefTable.category == category.value)
             rows = (
-                self.session.query(FinancialBriefTable)
-                .filter(
-                    FinancialBriefTable.expires_at > ref_now,
-                    ~FinancialBriefTable.id.in_(dismissed_ids),
-                )
-                .order_by(
+                query.order_by(
                     official_priority.desc(),
                     FinancialBriefTable.published_at.desc(),
                     FinancialBriefTable.id.desc(),

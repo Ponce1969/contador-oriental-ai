@@ -10,6 +10,7 @@ import flet as ft
 from controllers.financial_news_controller import FinancialNewsController
 from core.session import SessionManager
 from core.state import AppState
+from flet_types.flet_types import CorrectSnackBar
 from models.financial_news_model import FinancialBrief, FinancialNewsCategory
 from views.components.financial_news_banner import (
     CATEGORY_LABELS,
@@ -50,12 +51,13 @@ class FinancialNewsView:
         familia_id = self._familia_id
         self.news_controller = news_controller or FinancialNewsController()
         self._on_open_url = on_open_url
+        self.selected_category: FinancialNewsCategory | None = None
 
         self._briefs: list[FinancialBrief] = self.news_controller.get_all_active_briefs(
             familia_id=familia_id,
             limit=12,
+            category=None,
         )
-        self.selected_category: FinancialNewsCategory | None = None
         self.filter_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=8)
         self.cards_list = ft.ListView(spacing=12, expand=True)
 
@@ -70,8 +72,15 @@ class FinancialNewsView:
         return [b for b in self._briefs if b.category == self.selected_category]
 
     def select_category(self, category: FinancialNewsCategory | None) -> None:
-        """Filter displayed briefs by category and refresh UI controls."""
+        """Load a bounded, ordered list of active briefs for the selected category."""
         self.selected_category = category
+        familia_id = self._familia_id
+        if familia_id is not None:
+            self._briefs = self.news_controller.get_all_active_briefs(
+                familia_id=familia_id,
+                limit=12,
+                category=category,
+            )
         self._rebuild_filters()
         self._rebuild_cards()
         self._safe_update()
@@ -81,10 +90,22 @@ class FinancialNewsView:
         familia_id = getattr(self, "_familia_id", None)
         if familia_id is None:
             return
-        self.news_controller.dismiss_brief(familia_id, brief_id)
+        if not self.news_controller.dismiss_brief(familia_id, brief_id):
+            self._show_dismiss_error()
+            return
         self._briefs = [b for b in self._briefs if b.id != brief_id]
         self._rebuild_cards()
         self._safe_update()
+
+    def _show_dismiss_error(self) -> None:
+        snack_bar = CorrectSnackBar(
+            content=ft.Text(
+                value="❌ No se pudo ocultar la novedad financiera. Intentá nuevamente."
+            ),
+            open=True,
+        )
+        self.page.overlay.append(snack_bar)
+        self.page.update()
 
     def open_url(self, url: str) -> None:
         """Open an attribution URL via injected handler or Flet page launcher."""

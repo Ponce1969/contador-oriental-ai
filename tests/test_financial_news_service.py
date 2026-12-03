@@ -178,6 +178,29 @@ def test_financial_brief_validation_enforces_attribution_urls_and_window() -> No
             "Impacto en precios locales.",
             FinancialNewsCategory.DOLAR,
         ),
+        (
+            "Ajuste salarial: cómo queda el salario real en 2027",
+            "",
+            FinancialNewsCategory.SALARIOS,
+        ),
+        (
+            "Jubilación: el valor real de tu AFAP",
+            "",
+            FinancialNewsCategory.SALARIOS,
+        ),
+        (
+            "UTE sube tarifas: el impacto real en tu factura",
+            "",
+            FinancialNewsCategory.TARIFAS,
+        ),
+        ("Dólar y reservas", "", FinancialNewsCategory.DOLAR),
+        ("Dolar interbancario", "", FinancialNewsCategory.DOLAR),
+        ("Operativa en USD", "", FinancialNewsCategory.DOLAR),
+        ("Tipo de cambio en Uruguay", "", FinancialNewsCategory.DOLAR),
+        ("Cotización de monedas", "", FinancialNewsCategory.DOLAR),
+        ("Cotización del dólar hoy", "", FinancialNewsCategory.DOLAR),
+        ("BCU anuncia medidas", "", FinancialNewsCategory.DOLAR),
+        ("Real brasileño frente al peso", "", FinancialNewsCategory.DOLAR),
     ],
 )
 def test_categorize_news_item_matches_uruguayan_domains(
@@ -515,3 +538,47 @@ def test_ensure_default_sources_seeds_once_and_preserves_existing_state(
     assert second_seed.unwrap() == 0
     assert sqlite_session.query(NewsSourceTable).count() == 3
     assert len(repo.list_active_sources().unwrap()) == 2
+
+
+def test_active_briefs_apply_category_filter_before_limit(
+    sqlite_session: Session,
+) -> None:
+    repo = FinancialNewsRepository(sqlite_session)
+    service = FinancialNewsService(repository=repo, providers={})
+    now = datetime(2026, 12, 15, 12, 0)
+
+    for index in range(16):
+        category = (
+            FinancialNewsCategory.PATENTE
+            if index < 14
+            else FinancialNewsCategory.AHORRO
+        )
+        published_at = now - timedelta(hours=index)
+        repo.upsert_brief(
+            FinancialBrief(
+                external_id=f"category-limit-{index}",
+                category=category,
+                headline=f"Brief {index}",
+                impact_line="Resumen financiero para la familia.",
+                official_source_name="MEF Uruguay",
+                official_url=f"https://www.gub.uy/mef/brief-{index}",
+                published_at=published_at,
+                expires_at=now + timedelta(days=14),
+            )
+        ).unwrap()
+    sqlite_session.commit()
+
+    unfiltered = service.get_active_briefs(familia_id=1, now=now, limit=12).unwrap()
+    ahorro = service.get_active_briefs(
+        familia_id=1,
+        now=now,
+        limit=12,
+        category=FinancialNewsCategory.AHORRO,
+    ).unwrap()
+
+    assert len(unfiltered) == 12
+    assert all(brief.category == FinancialNewsCategory.PATENTE for brief in unfiltered)
+    assert [brief.external_id for brief in ahorro] == [
+        "category-limit-14",
+        "category-limit-15",
+    ]
