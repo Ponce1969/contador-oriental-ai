@@ -75,3 +75,12 @@ already exist. If the backend writer concludes a migration is strictly needed, i
 reported before commit. T2 depends on T1's contract: T2 launches only after T1 lands.
 Tests: real PostgreSQL per-test transaction rollback (tests/conftest.py). Writers: never commit,
 timeout bash calls (120s).
+L5 (closure, 2026-12-03): T1 (6a14385) and T2 (5ef413d) landed, plus a follow-up fixing two
+independent-verifier observations: read paths no longer persist counter reconciliation (it happens
+only on declare/undo/creation) and a failed state read now returns Err and shows the snackbar instead
+of a fabricated "0/N" (commit recorded in the Log via the final merge). Verifier verdict: PASS on
+S1-S5 with no regressions outside declarations; it confirmed the two edits to
+tests/test_installments_option_b.py only corrected assertions that encoded the old date-derived
+behavior (9 methods before and after). Noted for the future: concurrent double-declaration is
+guarded by a pre-check plus a savepoint but is not exercised by a concurrency test; two defensive
+branches remain untested. No migration was needed. Final suite: 806 passed.
