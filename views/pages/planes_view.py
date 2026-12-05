@@ -160,70 +160,55 @@ class PlanesView:
     def render(self):
         is_mobile = AppState.device == "mobile"
 
-        page_body = ft.Column(
-            controls=[
-                ft.Container(
-                    content=ft.Row(
-                        controls=[
-                            ft.Text(
-                                value="Mis Planes",
-                                size=22 if is_mobile else 28,
-                                weight=ft.FontWeight.BOLD,
-                                color=_DARK,
-                            ),
-                        ],
-                    ),
-                    padding=ft.Padding.only(bottom=4),
-                ),
-                ft.Text(
-                    "Planificación familiar: metas de ahorro y compras en cuotas",
-                    size=12,
-                    color=_GREY,
-                ),
-                self._savings_card,
-                ft.Container(
-                    content=ft.Row(
-                        controls=[
-                            ft.Icon(
-                                ft.Icons.CREDIT_CARD,
-                                size=18,
-                                color=_DARK,
-                            ),
-                            ft.Text(
-                                "Planes de Compras en Cuotas",
-                                size=15,
-                                weight=ft.FontWeight.BOLD,
-                                color=_DARK,
-                            ),
-                        ],
-                        spacing=6,
-                    ),
-                    padding=ft.Padding.only(top=10, bottom=4),
-                ),
-                self._planes_column,
-            ],
-            spacing=10,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        )
-
-        responsive_wrapper = ft.ResponsiveRow(
-            controls=[
-                ft.Container(
-                    col={"xs": 12, "md": 10, "lg": 9, "xl": 8},
-                    content=page_body,
-                )
-            ],
-            alignment=ft.MainAxisAlignment.CENTER,
-        )
-
         content = ft.Container(
             bgcolor=_BG,
             content=ft.Column(
-                controls=[responsive_wrapper],
+                controls=[
+                    ft.Container(
+                        content=ft.Row(
+                            controls=[
+                                ft.Text(
+                                    value="Mis Planes",
+                                    size=22 if is_mobile else 28,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=_DARK,
+                                ),
+                            ],
+                        ),
+                        padding=ft.Padding.only(bottom=4),
+                    ),
+                    ft.Text(
+                        "Planificación familiar: metas de ahorro y compras en cuotas",
+                        size=12,
+                        color=_GREY,
+                    ),
+                    self._savings_card,
+                    ft.Container(
+                        content=ft.Row(
+                            controls=[
+                                ft.Icon(
+                                    ft.Icons.CREDIT_CARD,
+                                    size=18,
+                                    color=_DARK,
+                                ),
+                                ft.Text(
+                                    "Planes de Compras en Cuotas",
+                                    size=15,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=_DARK,
+                                ),
+                            ],
+                            spacing=6,
+                        ),
+                        padding=ft.Padding.only(top=10, bottom=4),
+                    ),
+                    self._planes_column,
+                ],
+                spacing=10,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 scroll=ft.ScrollMode.AUTO,
-                expand=True,
             ),
-            padding=20,
+            padding=12 if is_mobile else 20,
             expand=True,
         )
 
@@ -236,6 +221,7 @@ class PlanesView:
         )
 
     def _render_planes(self) -> None:
+        is_mobile = AppState.device == "mobile"
         self._planes_column.controls.clear()
 
         planes = self.controller.obtener_todos_los_planes()
@@ -543,7 +529,9 @@ class PlanesView:
                 )
                 cuotas_list_container = ft.Container(
                     content=cuotas_list_column,
-                    height=360 if len(filas_cuotas) > 8 else None,
+                    height=(300 if is_mobile else 360)
+                    if len(filas_cuotas) > 8
+                    else None,
                     border=ft.Border.all(1, _BORDER),
                     border_radius=8,
                     clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
@@ -609,9 +597,10 @@ class PlanesView:
                                             plan.monto_total,
                                             currency=plan.currency,
                                         ),
-                                        size=20,
+                                        size=16 if is_mobile else 20,
                                         weight=ft.FontWeight.BOLD,
                                         color=_DARK,
+                                        no_wrap=True,
                                     ),
                                     ft.IconButton(
                                         icon=ft.Icons.DELETE_OUTLINE,
@@ -622,6 +611,7 @@ class PlanesView:
                                         ),
                                     ),
                                 ],
+                                vertical_alignment=ft.CrossAxisAlignment.START,
                             ),
                             ft.Container(height=10),
                             _barra_progreso(
@@ -673,11 +663,15 @@ class PlanesView:
                                     ),
                                 ],
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                spacing=8,
+                                run_spacing=4,
+                                wrap=True,
                             ),
                         ],
                         spacing=2,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                     ),
-                    padding=20,
+                    padding=14 if is_mobile else 20,
                     border_radius=12,
                     bgcolor=_CARD,
                     border=ft.Border.all(1, _BORDER),
