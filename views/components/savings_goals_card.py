@@ -50,28 +50,21 @@ class SavingsGoalsCard(ft.Container):
 
         self._goals_list_column = ft.Column(spacing=10)
         self._expansion_tile = ft.ExpansionTile(
-            title=ft.Row(
-                controls=[
-                    ft.Icon(ft.Icons.SAVINGS, color=ft.Colors.TEAL_800, size=24),
-                    ft.Column(
-                        controls=[
-                            ft.Text(
-                                "Metas de Ahorro del Hogar",
-                                size=16,
-                                weight=ft.FontWeight.BOLD,
-                                color=ft.Colors.TEAL_900,
-                            ),
-                            ft.Text(
-                                "Alcancías familiares y proyección de metas",
-                                size=12,
-                                color=ft.Colors.TEAL_700,
-                            ),
-                        ],
-                        spacing=1,
-                    ),
-                ],
-                alignment=ft.MainAxisAlignment.START,
+            leading=ft.Icon(ft.Icons.SAVINGS, color=ft.Colors.TEAL_800, size=24),
+            title=ft.Text(
+                "Metas de Ahorro del Hogar",
+                size=16,
+                weight=ft.FontWeight.BOLD,
+                color=ft.Colors.TEAL_900,
             ),
+            subtitle=ft.Text(
+                "Alcancías familiares y proyección de metas",
+                size=12,
+                color=ft.Colors.TEAL_700,
+            ),
+            tile_padding=ft.Padding.symmetric(horizontal=4, vertical=0),
+            expanded_alignment=ft.Alignment(-1, 0),
+            expanded_cross_axis_alignment=ft.CrossAxisAlignment.START,
             expanded=False,
             controls=[
                 ft.Container(
