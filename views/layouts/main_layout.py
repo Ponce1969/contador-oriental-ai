@@ -325,12 +325,47 @@ class MainLayout(ft.Column):
         actions: list[ft.Control] = []
         if switcher.visible:
             actions.append(switcher)
+            actions.append(
+                ft.IconButton(
+                    icon=ft.Icons.SETTINGS_OUTLINED,
+                    icon_size=18 if self._is_mobile else 20,
+                    tooltip="Configuración y Campo",
+                    on_click=lambda _: self._router.navigate("/settings"),
+                )
+            )
+        else:
+            actions.append(
+                ft.Container(
+                    content=ft.Text(
+                        "🐄 Campo",
+                        size=11 if self._is_mobile else 12,
+                        weight=ft.FontWeight.W_600,
+                        color=ft.Colors.GREEN_900,
+                        no_wrap=True,
+                    ),
+                    bgcolor=ft.Colors.GREEN_50,
+                    border=ft.Border.all(1, ft.Colors.GREEN_300),
+                    border_radius=16,
+                    padding=ft.Padding.symmetric(
+                        horizontal=7 if self._is_mobile else 10,
+                        vertical=3 if self._is_mobile else 4,
+                    ),
+                    ink=True,
+                    on_click=lambda _: self._router.navigate("/settings"),
+                    tooltip="Activar modo Campo / Actividad Rural y Configuración",
+                )
+            )
         actions.extend(
             [
-                ft.Text(f"👤 {username}", size=14, color=ft.Colors.ON_SURFACE_VARIANT),
+                ft.Text(
+                    f"👤 {username}",
+                    size=12 if self._is_mobile else 14,
+                    color=ft.Colors.ON_SURFACE_VARIANT,
+                ),
                 # Botón de contacto WhatsApp mejorado
                 ft.IconButton(
                     icon=ft.Icons.MESSAGE,  # Icono más específico
+                    icon_size=20 if self._is_mobile else 24,
                     tooltip="¿Necesitas ayuda? Escríbenos por WhatsApp",
                     icon_color=ft.Colors.GREEN_500,
                     on_click=self._on_whatsapp_click,
@@ -343,7 +378,13 @@ class MainLayout(ft.Column):
         )
 
         return ft.AppBar(
-            title=ft.Text(I18n.t("app.name")),
+            title=ft.Text(
+                I18n.t("app.name"),
+                size=16 if self._is_mobile else 20,
+                weight=ft.FontWeight.W_500,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
             actions=actions,
         )
 

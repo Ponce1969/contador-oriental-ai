@@ -192,3 +192,96 @@ class TestResizeAntiLogout:
 
         # Debe rescatarlo y llevarlo a "/" en lugar de /login
         assert current_active_route == "/"
+
+
+class TestTopBarCampoShortcut:
+    @staticmethod
+    def _build_top_bar(campo_enabled: bool):
+        import flet as ft
+
+        from views.layouts.main_layout import MainLayout
+
+        page = MockPage()
+        user = User(
+            id=1,
+            familia_id=1,
+            username="admin",
+            password_hash="fakehash",
+        )
+        SessionManager.login(page, user)
+        SessionManager.set_campo_enabled(page, campo_enabled)
+
+        navigated: list[str] = []
+        router = type(
+            "StubRouter",
+            (),
+            {"current_route": "/", "navigate": lambda _self, p: navigated.append(p)},
+        )()
+
+        layout = MainLayout.__new__(MainLayout)
+        layout._page = page
+        layout._router = router
+        layout._on_whatsapp_click = lambda _: None
+        layout._on_logout = lambda _: None
+
+        app_bar = layout._top_bar()
+        assert isinstance(app_bar, ft.AppBar)
+        return app_bar, navigated
+
+    def test_top_bar_shows_campo_pill_and_menu_label_when_campo_disabled(self):
+        import flet as ft
+
+        app_bar, navigated = self._build_top_bar(campo_enabled=False)
+
+        campo_pill = next(
+            action
+            for action in app_bar.actions
+            if isinstance(action, ft.Container)
+            and isinstance(action.content, ft.Text)
+            and action.content.value == "🐄 Campo"
+        )
+        assert callable(campo_pill.on_click)
+        campo_pill.on_click(None)
+        assert navigated == ["/settings"]
+
+        menu_btn = next(
+            action
+            for action in app_bar.actions
+            if isinstance(action, ft.PopupMenuButton)
+        )
+        menu_texts = [
+            ctrl.value
+            for item in menu_btn.items
+            if hasattr(item, "content") and item.content is not None
+            for ctrl in getattr(item.content, "controls", [])
+            if isinstance(ctrl, ft.Text)
+        ]
+        assert "Configuración y Campo" in menu_texts
+
+    def test_top_bar_shows_switcher_and_settings_icon_when_campo_enabled(self):
+        import flet as ft
+
+        from views.components.entorno_switcher import EntornoSwitcher
+
+        app_bar, navigated = self._build_top_bar(campo_enabled=True)
+
+        assert any(
+            isinstance(action, EntornoSwitcher) and action.visible
+            for action in app_bar.actions
+        )
+        assert not any(
+            isinstance(action, ft.Container)
+            and isinstance(action.content, ft.Text)
+            and action.content.value == "🐄 Campo"
+            for action in app_bar.actions
+        )
+
+        settings_btn = next(
+            action
+            for action in app_bar.actions
+            if isinstance(action, ft.IconButton)
+            and action.icon == ft.Icons.SETTINGS_OUTLINED
+        )
+        assert callable(settings_btn.on_click)
+        settings_btn.on_click(None)
+        assert navigated == ["/settings"]

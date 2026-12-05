@@ -152,7 +152,7 @@ ROUTES = [
     {
         "path": "/settings",
         "view": "views.pages.settings_view.SettingsView",
-        "label": "menu.settings",
+        "label": "Configuración y Campo",
         "icon": ft.Icons.SETTINGS,
         "show_in_top": True,
         "show_in_bottom": False,
