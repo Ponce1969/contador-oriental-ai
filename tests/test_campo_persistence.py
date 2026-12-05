@@ -232,23 +232,40 @@ class TestTopBarCampoShortcut:
         import flet as ft
 
         app_bar, navigated = self._build_top_bar(campo_enabled=False)
+        assert isinstance(app_bar.title, ft.Row)
 
         campo_pill = next(
-            action
-            for action in app_bar.actions
-            if isinstance(action, ft.Container)
-            and isinstance(action.content, ft.Text)
-            and action.content.value == "🐄 Campo"
+            ctrl
+            for ctrl in app_bar.title.controls
+            if isinstance(ctrl, ft.Container)
+            and isinstance(ctrl.content, ft.Text)
+            and ctrl.content.value == "🐄 Campo"
         )
         assert callable(campo_pill.on_click)
         campo_pill.on_click(None)
         assert navigated == ["/settings"]
 
-        menu_btn = next(
-            action
-            for action in app_bar.actions
-            if isinstance(action, ft.PopupMenuButton)
+        whatsapp_btn = app_bar.actions[0]
+        assert isinstance(whatsapp_btn, ft.Container)
+        assert callable(whatsapp_btn.on_click)
+        assert isinstance(whatsapp_btn.content, ft.Row)
+        assert any(
+            isinstance(ctrl, ft.Image) and ctrl.src == "/icons/whatsapp.png"
+            for ctrl in whatsapp_btn.content.controls
         )
+        assert any(
+            isinstance(ctrl, ft.Text) and ctrl.value == "WhatsApp"
+            for ctrl in whatsapp_btn.content.controls
+        )
+
+        user_idx = next(
+            idx
+            for idx, action in enumerate(app_bar.actions)
+            if isinstance(action, ft.Text) and action.value == "👤 admin"
+        )
+        assert isinstance(app_bar.actions[user_idx + 1], ft.PopupMenuButton)
+
+        menu_btn = app_bar.actions[user_idx + 1]
         menu_texts = [
             ctrl.value
             for item in menu_btn.items
@@ -264,23 +281,24 @@ class TestTopBarCampoShortcut:
         from views.components.entorno_switcher import EntornoSwitcher
 
         app_bar, navigated = self._build_top_bar(campo_enabled=True)
+        assert isinstance(app_bar.title, ft.Row)
 
         assert any(
-            isinstance(action, EntornoSwitcher) and action.visible
-            for action in app_bar.actions
+            isinstance(ctrl, EntornoSwitcher) and ctrl.visible
+            for ctrl in app_bar.title.controls
         )
         assert not any(
-            isinstance(action, ft.Container)
-            and isinstance(action.content, ft.Text)
-            and action.content.value == "🐄 Campo"
-            for action in app_bar.actions
+            isinstance(ctrl, ft.Container)
+            and isinstance(ctrl.content, ft.Text)
+            and ctrl.content.value == "🐄 Campo"
+            for ctrl in app_bar.title.controls
         )
 
         settings_btn = next(
-            action
-            for action in app_bar.actions
-            if isinstance(action, ft.IconButton)
-            and action.icon == ft.Icons.SETTINGS_OUTLINED
+            ctrl
+            for ctrl in app_bar.title.controls
+            if isinstance(ctrl, ft.IconButton)
+            and ctrl.icon == ft.Icons.SETTINGS_OUTLINED
         )
         assert callable(settings_btn.on_click)
         settings_btn.on_click(None)

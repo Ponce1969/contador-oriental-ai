@@ -322,10 +322,18 @@ class MainLayout(ft.Column):
         username = SessionManager.get_username(self._page) or "Usuario"
         switcher = EntornoSwitcher(self._page, self._router)
 
-        actions: list[ft.Control] = []
+        title_controls: list[ft.Control] = [
+            ft.Text(
+                I18n.t("app.name"),
+                size=15 if self._is_mobile else 20,
+                weight=ft.FontWeight.W_600 if self._is_mobile else ft.FontWeight.W_500,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+        ]
         if switcher.visible:
-            actions.append(switcher)
-            actions.append(
+            title_controls.append(switcher)
+            title_controls.append(
                 ft.IconButton(
                     icon=ft.Icons.SETTINGS_OUTLINED,
                     icon_size=18 if self._is_mobile else 20,
@@ -334,7 +342,7 @@ class MainLayout(ft.Column):
                 )
             )
         else:
-            actions.append(
+            title_controls.append(
                 ft.Container(
                     content=ft.Text(
                         "🐄 Campo",
@@ -355,35 +363,70 @@ class MainLayout(ft.Column):
                     tooltip="Activar modo Campo / Actividad Rural y Configuración",
                 )
             )
-        actions.extend(
-            [
-                ft.Text(
-                    f"👤 {username}",
-                    size=12 if self._is_mobile else 14,
-                    color=ft.Colors.ON_SURFACE_VARIANT,
-                ),
-                # Botón de contacto WhatsApp mejorado
-                ft.IconButton(
-                    icon=ft.Icons.MESSAGE,  # Icono más específico
-                    icon_size=20 if self._is_mobile else 24,
-                    tooltip="¿Necesitas ayuda? Escríbenos por WhatsApp",
-                    icon_color=ft.Colors.GREEN_500,
-                    on_click=self._on_whatsapp_click,
-                ),
-                ft.PopupMenuButton(
-                    icon=ft.Icons.MENU,
-                    items=menu_items,
-                ),
-            ]
+
+        whatsapp_img = ft.Image(
+            src="/icons/whatsapp.png",
+            width=22 if self._is_mobile else 18,
+            height=22 if self._is_mobile else 18,
+            fit=ft.BoxFit.CONTAIN,
         )
+        if self._is_mobile:
+            whatsapp_btn = ft.Container(
+                content=whatsapp_img,
+                padding=ft.Padding.all(6),
+                border_radius=20,
+                ink=True,
+                on_click=self._on_whatsapp_click,
+                tooltip="¿Necesitas ayuda? Escríbenos por WhatsApp",
+            )
+        else:
+            whatsapp_btn = ft.Container(
+                content=ft.Row(
+                    controls=[
+                        whatsapp_img,
+                        ft.Text(
+                            "WhatsApp",
+                            size=12,
+                            weight=ft.FontWeight.W_600,
+                            color="#128C7E",
+                            no_wrap=True,
+                        ),
+                    ],
+                    spacing=6,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    tight=True,
+                ),
+                bgcolor="#E8F8EE",
+                border=ft.Border.all(1, "#25D366"),
+                border_radius=18,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                ink=True,
+                on_click=self._on_whatsapp_click,
+                tooltip="¿Necesitas ayuda? Escríbenos por WhatsApp",
+            )
+
+        actions: list[ft.Control] = [
+            whatsapp_btn,
+            ft.Container(width=6 if self._is_mobile else 16),
+            ft.Text(
+                f"👤 {username}",
+                size=12 if self._is_mobile else 14,
+                color=ft.Colors.ON_SURFACE_VARIANT,
+                no_wrap=True,
+            ),
+            ft.PopupMenuButton(
+                icon=ft.Icons.MENU,
+                items=menu_items,
+            ),
+            ft.Container(width=4 if self._is_mobile else 8),
+        ]
 
         return ft.AppBar(
-            title=ft.Text(
-                I18n.t("app.name"),
-                size=16 if self._is_mobile else 20,
-                weight=ft.FontWeight.W_500,
-                no_wrap=True,
-                overflow=ft.TextOverflow.ELLIPSIS,
+            title=ft.Row(
+                controls=title_controls,
+                spacing=8 if self._is_mobile else 18,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
             ),
             actions=actions,
         )
