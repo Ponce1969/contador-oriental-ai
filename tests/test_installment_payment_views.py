@@ -406,3 +406,73 @@ def test_expenses_row_shows_declared_state_and_date() -> None:
     view = _make_expenses_view(controller, "PAGADA", date(2024, 10, 5))
 
     assert "La marcaste pagada el 05/10/2024" in _texts(view.expenses_column)
+
+
+def test_plan_wrapped_rows_never_contain_expanded_children() -> None:
+    states = _make_states() + [
+        InstallmentCuotaEstado(
+            numero_cuota=4,
+            monto_cuota=Decimal("100"),
+            fecha_vencimiento=date(2030, 5, 1),
+            estado="PENDIENTE",
+        )
+    ]
+    plan = _make_plan()
+    plan.numero_cuotas = 4
+    controller = _StubInstallmentController(plan, states)
+    view, _page = _make_plan_view(controller)
+
+    wrapped_rows = [
+        control
+        for control in _walk_controls(view._planes_column)
+        if isinstance(control, ft.Row) and control.wrap is True
+    ]
+    assert wrapped_rows
+    for row in wrapped_rows:
+        for child in row.controls:
+            assert not child.expand
+
+
+def test_plan_cuotas_section_is_collapsible_and_preserves_expanded_state() -> None:
+    plan = InstallmentPurchase(
+        id=20,
+        familia_id=1,
+        nombre_tarjeta="OCA",
+        monto_total=Decimal("15600"),
+        numero_cuotas=24,
+        cuotas_pagadas=0,
+        numeros_cuotas_declaradas=set(),
+        monto_por_cuota=Decimal("650"),
+        fecha_compra=date(2026, 4, 1),
+        mes_inicio_pago=date(2026, 5, 1),
+        descripcion="heladera",
+    )
+    states = [
+        InstallmentCuotaEstado(
+            numero_cuota=number,
+            monto_cuota=Decimal("650"),
+            fecha_vencimiento=date(2026, 5, 1),
+            estado="PENDIENTE",
+        )
+        for number in range(1, 25)
+    ]
+    controller = _StubInstallmentController(plan, states)
+    view, _page = _make_plan_view(controller)
+
+    tile = next(
+        control
+        for control in _walk_controls(view._planes_column)
+        if isinstance(control, ft.ExpansionTile)
+    )
+    assert tile.expanded is False
+
+    assert tile.on_change is not None
+    tile.on_change(SimpleNamespace(data=True))
+    view._render_planes()
+
+    tile_after = next(
+        control
+        for control in _walk_controls(view._planes_column)
+        if isinstance(control, ft.ExpansionTile)
+    )
+    assert tile_after.expanded is True

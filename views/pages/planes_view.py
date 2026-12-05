@@ -143,6 +143,7 @@ class PlanesView:
         )
         self._planes_column = ft.Column(spacing=14)
         self._selected_cuotas: dict[int, set[int]] = {}
+        self._expanded_plans: set[int] = set()
 
     def render(self):
         is_mobile = AppState.device == "mobile"
@@ -353,7 +354,6 @@ class PlanesView:
                         ),
                         size=11,
                         color=color_estado,
-                        expand=True,
                     ),
                 ]
                 if estado.estado == "VENCIDA_SIN_CONFIRMAR" and plan.id is not None:
@@ -387,7 +387,13 @@ class PlanesView:
                         )
                     )
                 filas_cuotas.append(
-                    ft.Row(controls=controles_fila, spacing=6, wrap=True)
+                    ft.Row(
+                        controls=controles_fila,
+                        spacing=8,
+                        run_spacing=2,
+                        wrap=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    )
                 )
 
             bulk_action: ft.Control = ft.Container()
@@ -398,9 +404,8 @@ class PlanesView:
                             "Seleccioná cuotas vencidas para confirmar tu registro.",
                             size=10,
                             color=_GREY,
-                            expand=True,
                         ),
-                        ft.ElevatedButton(
+                        ft.Button(
                             f"Marcar como pagadas ({len(seleccionadas)})",
                             on_click=lambda _, pid=plan.id: (
                                 self._open_bulk_payment_date_picker(pid)
@@ -409,7 +414,49 @@ class PlanesView:
                         ),
                     ],
                     spacing=8,
+                    run_spacing=6,
                     wrap=True,
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+
+            cuotas_detail: ft.Control = ft.Container()
+            if estados_cuotas:
+                if vencidas_sin_confirmar:
+                    subtitle_texto = (
+                        f"{len(vencidas_sin_confirmar)} vencida(s) sin confirmar"
+                    )
+                    subtitle_color = _RUBY
+                else:
+                    pendientes = len(estados_cuotas) - pagadas
+                    subtitle_texto = f"{pagadas} pagadas · {pendientes} pendientes"
+                    subtitle_color = _GREY
+
+                cuotas_detail = ft.ExpansionTile(
+                    title=ft.Text(
+                        f"Detalle de cuotas ({len(estados_cuotas)})",
+                        size=12,
+                        weight=ft.FontWeight.W_600,
+                        color=_DARK,
+                    ),
+                    subtitle=ft.Text(subtitle_texto, size=11, color=subtitle_color),
+                    expanded=(
+                        plan.id in self._get_expanded_plans()
+                        if plan.id is not None
+                        else False
+                    ),
+                    tile_padding=ft.Padding.symmetric(horizontal=0, vertical=0),
+                    controls_padding=ft.Padding.only(top=4, bottom=4),
+                    expanded_cross_axis_alignment=ft.CrossAxisAlignment.START,
+                    on_change=(
+                        (lambda e, pid=plan.id: self._on_plan_expand_changed(e, pid))
+                        if plan.id is not None
+                        else None
+                    ),
+                    controls=[
+                        ft.Column(controls=filas_cuotas, spacing=4),
+                        bulk_action,
+                    ],
                 )
 
             self._planes_column.controls.append(
@@ -460,8 +507,7 @@ class PlanesView:
                             ft.Container(height=10),
                             _barra_progreso(pagadas, plan.numero_cuotas),
                             ft.Container(height=4),
-                            ft.Column(controls=filas_cuotas, spacing=4),
-                            bulk_action,
+                            cuotas_detail,
                             ft.Container(height=4),
                             ft.Row(
                                 controls=[
@@ -515,6 +561,20 @@ class PlanesView:
                     animate=ft.Animation(500, ft.AnimationCurve.EASE_OUT),
                 )
             )
+
+    def _get_expanded_plans(self) -> set[int]:
+        if not hasattr(self, "_expanded_plans"):
+            self._expanded_plans = set()
+        return self._expanded_plans
+
+    def _on_plan_expand_changed(self, event: ft.ControlEvent, purchase_id: int) -> None:
+        raw = getattr(event, "data", None)
+        is_expanded = raw if isinstance(raw, bool) else str(raw).lower() == "true"
+        expanded_plans = self._get_expanded_plans()
+        if is_expanded:
+            expanded_plans.add(purchase_id)
+        else:
+            expanded_plans.discard(purchase_id)
 
     def _on_cuota_selection_changed(
         self, event: ft.ControlEvent, purchase_id: int, numero_cuota: int
