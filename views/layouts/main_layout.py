@@ -375,11 +375,15 @@ class MainLayout(ft.Column):
             selected_index: int = e.control.selected_index
             self._router.navigate(paths[selected_index])
 
-        current_index = (
-            paths.index(AppState.current_route)
-            if AppState.current_route in paths
-            else 0
-        )
+        router_route = getattr(self._router, "current_route", None)
+        if (
+            not router_route
+            and hasattr(self._page, "data")
+            and isinstance(self._page.data, dict)
+        ):
+            router_route = self._page.data.get("current_route")
+        active_route = (router_route or AppState.current_route or "/").split("?")[0]
+        current_index = paths.index(active_route) if active_route in paths else 0
 
         return ft.NavigationBar(
             destinations=destinations,

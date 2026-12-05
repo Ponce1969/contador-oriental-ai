@@ -476,3 +476,95 @@ def test_plan_cuotas_section_is_collapsible_and_preserves_expanded_state() -> No
         if isinstance(control, ft.ExpansionTile)
     )
     assert tile_after.expanded is True
+
+
+def test_bulk_select_all_overdue_toggles_selection_and_places_toolbar_above_list() -> (
+    None
+):
+    controller = _StubInstallmentController(_make_plan(), _make_states())
+    view, _page = _make_plan_view(controller)
+
+    tile = next(
+        control
+        for control in _walk_controls(view._planes_column)
+        if isinstance(control, ft.ExpansionTile)
+    )
+    assert tile.controls is not None
+    assert len(tile.controls) == 2
+    assert _find_button(tile.controls[0], "Seleccionar todas") is not None
+    assert _find_button(tile.controls[0], "Marcar como pagadas (0)") is not None
+
+    _find_button(view._planes_column, "Seleccionar todas").on_click(None)
+    assert _find_button(view._planes_column, "Marcar como pagadas (2)") is not None
+    assert _find_button(view._planes_column, "Quitar selección") is not None
+
+    _find_button(view._planes_column, "Quitar selección").on_click(None)
+    assert _find_button(view._planes_column, "Marcar como pagadas (0)") is not None
+
+
+def test_cuotas_expansion_tile_is_left_aligned_and_long_plan_is_scroll_bounded() -> (
+    None
+):
+    plan = InstallmentPurchase(
+        id=20,
+        familia_id=1,
+        nombre_tarjeta="OCA",
+        monto_total=Decimal("15600"),
+        numero_cuotas=24,
+        cuotas_pagadas=0,
+        numeros_cuotas_declaradas=set(),
+        monto_por_cuota=Decimal("650"),
+        fecha_compra=date(2026, 4, 1),
+        mes_inicio_pago=date(2026, 5, 1),
+        descripcion="heladera",
+    )
+    states = [
+        InstallmentCuotaEstado(
+            numero_cuota=1,
+            monto_cuota=Decimal("650"),
+            fecha_vencimiento=date(2026, 5, 1),
+            estado="VENCIDA_SIN_CONFIRMAR",
+        )
+    ] + [
+        InstallmentCuotaEstado(
+            numero_cuota=number,
+            monto_cuota=Decimal("650"),
+            fecha_vencimiento=date(2026, 6, 1),
+            estado="PENDIENTE",
+        )
+        for number in range(2, 25)
+    ]
+    controller = _StubInstallmentController(plan, states)
+    view, _page = _make_plan_view(controller)
+
+    tile = next(
+        control
+        for control in _walk_controls(view._planes_column)
+        if isinstance(control, ft.ExpansionTile)
+    )
+    assert tile.expanded_alignment == ft.Alignment(-1, 0)
+    assert "05/2026" in _texts(tile)
+    assert tile.controls is not None
+    list_container = tile.controls[-1]
+    assert isinstance(list_container, ft.Container)
+    assert list_container.height == 360
+
+
+def test_bottom_bar_highlights_active_router_route_not_stale_global() -> None:
+    from core.state import AppState
+    from views.layouts.main_layout import MainLayout
+
+    previous_route = AppState.current_route
+    AppState.current_route = "/"
+    try:
+        layout = MainLayout.__new__(MainLayout)
+        layout._page = SimpleNamespace(data={"current_route": "/planes"})
+        layout._router = SimpleNamespace(
+            current_route="/planes",
+            navigate=lambda _: None,
+        )
+        nav = layout._bottom_bar()
+        selected_dest = nav.destinations[nav.selected_index]
+        assert "Mis Planes" in selected_dest.label
+    finally:
+        AppState.current_route = previous_route

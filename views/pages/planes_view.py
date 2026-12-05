@@ -60,10 +60,19 @@ def _color_semaforo(ratio: float) -> str:
         return _RUBY
 
 
-def _barra_progreso(pagadas: int, total: int) -> ft.Control:
+def _barra_progreso(
+    pagadas: int, total: int, *, has_overdue: bool = False
+) -> ft.Control:
     """Barra de progreso premium con degradado y glow, fluida al 100%."""
     ratio = float(pagadas / total) if total > 0 else 0.0
-    color = _color_semaforo(ratio)
+    if total > 0 and pagadas >= total:
+        color = _EMERALD
+    elif has_overdue:
+        color = _RUBY
+    elif pagadas > 0:
+        color = _EMERALD
+    else:
+        color = _GREY
     celebrando = ratio >= 0.80
 
     pct = min(max(ratio, 0.0), 1.0)
@@ -141,59 +150,78 @@ class PlanesView:
             self.savings_controller,
             self.member_controller,
         )
-        self._planes_column = ft.Column(spacing=14)
+        self._planes_column = ft.Column(
+            spacing=14,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
         self._selected_cuotas: dict[int, set[int]] = {}
         self._expanded_plans: set[int] = set()
 
     def render(self):
         is_mobile = AppState.device == "mobile"
 
+        page_body = ft.Column(
+            controls=[
+                ft.Container(
+                    content=ft.Row(
+                        controls=[
+                            ft.Text(
+                                value="Mis Planes",
+                                size=22 if is_mobile else 28,
+                                weight=ft.FontWeight.BOLD,
+                                color=_DARK,
+                            ),
+                        ],
+                    ),
+                    padding=ft.Padding.only(bottom=4),
+                ),
+                ft.Text(
+                    "Planificación familiar: metas de ahorro y compras en cuotas",
+                    size=12,
+                    color=_GREY,
+                ),
+                self._savings_card,
+                ft.Container(
+                    content=ft.Row(
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.CREDIT_CARD,
+                                size=18,
+                                color=_DARK,
+                            ),
+                            ft.Text(
+                                "Planes de Compras en Cuotas",
+                                size=15,
+                                weight=ft.FontWeight.BOLD,
+                                color=_DARK,
+                            ),
+                        ],
+                        spacing=6,
+                    ),
+                    padding=ft.Padding.only(top=10, bottom=4),
+                ),
+                self._planes_column,
+            ],
+            spacing=10,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+
+        responsive_wrapper = ft.ResponsiveRow(
+            controls=[
+                ft.Container(
+                    col={"xs": 12, "md": 10, "lg": 9, "xl": 8},
+                    content=page_body,
+                )
+            ],
+            alignment=ft.MainAxisAlignment.CENTER,
+        )
+
         content = ft.Container(
             bgcolor=_BG,
             content=ft.Column(
-                controls=[
-                    ft.Container(
-                        content=ft.Row(
-                            controls=[
-                                ft.Text(
-                                    value="Mis Planes",
-                                    size=22 if is_mobile else 28,
-                                    weight=ft.FontWeight.BOLD,
-                                    color=_DARK,
-                                ),
-                            ],
-                        ),
-                        padding=ft.Padding.only(bottom=4),
-                    ),
-                    ft.Text(
-                        "Planificación familiar: metas de ahorro y compras en cuotas",
-                        size=12,
-                        color=_GREY,
-                    ),
-                    self._savings_card,
-                    ft.Container(
-                        content=ft.Row(
-                            controls=[
-                                ft.Icon(
-                                    ft.Icons.CREDIT_CARD,
-                                    size=18,
-                                    color=_DARK,
-                                ),
-                                ft.Text(
-                                    "Planes de Compras en Cuotas",
-                                    size=15,
-                                    weight=ft.FontWeight.BOLD,
-                                    color=_DARK,
-                                ),
-                            ],
-                            spacing=6,
-                        ),
-                        padding=ft.Padding.only(top=10, bottom=4),
-                    ),
-                    self._planes_column,
-                ],
-                spacing=10,
+                controls=[responsive_wrapper],
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             ),
             padding=20,
             expand=True,
@@ -332,32 +360,57 @@ class PlanesView:
 
             filas_cuotas: list[ft.Control] = []
             for estado in estados_cuotas:
-                color_estado = (
-                    _EMERALD
-                    if estado.estado == "PAGADA"
-                    else _RUBY
-                    if estado.estado == "VENCIDA_SIN_CONFIRMAR"
-                    else _AMBER
-                )
-                controles_fila: list[ft.Control] = [
-                    ft.Text(
-                        f"Cuota {estado.numero_cuota}/{plan.numero_cuotas}",
-                        size=11,
-                        weight=ft.FontWeight.W_600,
-                        color=_DARK,
-                    ),
-                    ft.Text(
-                        _texto_estado_cuota(
-                            estado.estado,
-                            estado.fecha_pago,
-                            estado.fecha_vencimiento,
+                if estado.estado == "PAGADA":
+                    color_estado = _EMERALD
+                    pill_bg = "#ECFDF5"
+                    row_bg = "#F7FEFA"
+                elif estado.estado == "VENCIDA_SIN_CONFIRMAR":
+                    color_estado = _RUBY
+                    pill_bg = "#FEF2F2"
+                    row_bg = "#FFF8F8"
+                else:
+                    color_estado = _AMBER
+                    pill_bg = "#FFFBEB"
+                    row_bg = ft.Colors.TRANSPARENT
+
+                info_izquierda = ft.Row(
+                    controls=[
+                        ft.Text(
+                            f"Cuota {estado.numero_cuota}/{plan.numero_cuotas}",
+                            size=12,
+                            weight=ft.FontWeight.W_600,
+                            color=_DARK,
                         ),
-                        size=11,
-                        color=color_estado,
-                    ),
-                ]
+                        ft.Text(
+                            estado.fecha_vencimiento.strftime("%m/%Y"),
+                            size=11,
+                            color=_GREY,
+                        ),
+                        ft.Container(
+                            content=ft.Text(
+                                _texto_estado_cuota(
+                                    estado.estado,
+                                    estado.fecha_pago,
+                                    estado.fecha_vencimiento,
+                                ),
+                                size=11,
+                                weight=ft.FontWeight.W_500,
+                                color=color_estado,
+                            ),
+                            bgcolor=pill_bg,
+                            border_radius=6,
+                            padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                        ),
+                    ],
+                    spacing=8,
+                    run_spacing=4,
+                    wrap=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+
+                acciones_fila: list[ft.Control] = []
                 if estado.estado == "VENCIDA_SIN_CONFIRMAR" and plan.id is not None:
-                    controles_fila.extend(
+                    acciones_fila.extend(
                         [
                             ft.Checkbox(
                                 value=estado.numero_cuota in seleccionadas,
@@ -377,7 +430,7 @@ class PlanesView:
                         ]
                     )
                 elif estado.estado == "PAGADA" and plan.id is not None:
-                    controles_fila.append(
+                    acciones_fila.append(
                         ft.TextButton(
                             "Deshacer",
                             data=estado.numero_cuota,
@@ -386,38 +439,88 @@ class PlanesView:
                             ),
                         )
                     )
+
+                row_parts: list[ft.Control] = [info_izquierda]
+                if acciones_fila:
+                    row_parts.append(
+                        ft.Row(
+                            controls=acciones_fila,
+                            spacing=4,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            tight=True,
+                        )
+                    )
+
                 filas_cuotas.append(
-                    ft.Row(
-                        controls=controles_fila,
-                        spacing=8,
-                        run_spacing=2,
-                        wrap=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ft.Container(
+                        content=ft.Row(
+                            controls=row_parts,
+                            spacing=8,
+                            run_spacing=4,
+                            wrap=True,
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        bgcolor=row_bg,
+                        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                        border=ft.Border.only(
+                            bottom=ft.BorderSide(1, "#EFEAE2"),
+                        ),
                     )
                 )
 
-            bulk_action: ft.Control = ft.Container()
+            bulk_action: ft.Control | None = None
             if vencidas_sin_confirmar and plan.id is not None:
-                bulk_action = ft.Row(
-                    controls=[
-                        ft.Text(
-                            "Seleccioná cuotas vencidas para confirmar tu registro.",
-                            size=10,
-                            color=_GREY,
-                        ),
-                        ft.Button(
-                            f"Marcar como pagadas ({len(seleccionadas)})",
-                            on_click=lambda _, pid=plan.id: (
-                                self._open_bulk_payment_date_picker(pid)
+                todas_seleccionadas = vencidas_sin_confirmar.issubset(seleccionadas)
+                overdue_set = set(vencidas_sin_confirmar)
+
+                def _on_toggle_all(
+                    _, pid: int = plan.id, nums: set[int] = overdue_set
+                ) -> None:
+                    self._toggle_select_all_overdue(pid, nums)
+
+                bulk_action = ft.Container(
+                    content=ft.Row(
+                        controls=[
+                            ft.Text(
+                                "Seleccioná cuotas vencidas para confirmar.",
+                                size=11,
+                                color=_DARK,
                             ),
-                            disabled=not seleccionadas,
-                        ),
-                    ],
-                    spacing=8,
-                    run_spacing=6,
-                    wrap=True,
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ft.Row(
+                                controls=[
+                                    ft.TextButton(
+                                        (
+                                            "Quitar selección"
+                                            if todas_seleccionadas
+                                            else "Seleccionar todas"
+                                        ),
+                                        on_click=_on_toggle_all,
+                                    ),
+                                    ft.Button(
+                                        f"Marcar como pagadas ({len(seleccionadas)})",
+                                        on_click=lambda _, pid=plan.id: (
+                                            self._open_bulk_payment_date_picker(pid)
+                                        ),
+                                        disabled=not seleccionadas,
+                                    ),
+                                ],
+                                spacing=6,
+                                wrap=True,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                        ],
+                        spacing=8,
+                        run_spacing=6,
+                        wrap=True,
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    bgcolor="#FEF2F2",
+                    border=ft.Border.all(1, "#FECACA"),
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                    margin=ft.Margin.only(bottom=8),
                 )
 
             cuotas_detail: ft.Control = ft.Container()
@@ -431,6 +534,24 @@ class PlanesView:
                     pendientes = len(estados_cuotas) - pagadas
                     subtitle_texto = f"{pagadas} pagadas · {pendientes} pendientes"
                     subtitle_color = _GREY
+
+                cuotas_list_column = ft.Column(
+                    controls=filas_cuotas,
+                    spacing=0,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                    scroll=ft.ScrollMode.AUTO if len(filas_cuotas) > 8 else None,
+                )
+                cuotas_list_container = ft.Container(
+                    content=cuotas_list_column,
+                    height=360 if len(filas_cuotas) > 8 else None,
+                    border=ft.Border.all(1, _BORDER),
+                    border_radius=8,
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                )
+                tile_controls: list[ft.Control] = []
+                if bulk_action is not None:
+                    tile_controls.append(bulk_action)
+                tile_controls.append(cuotas_list_container)
 
                 cuotas_detail = ft.ExpansionTile(
                     title=ft.Text(
@@ -446,17 +567,15 @@ class PlanesView:
                         else False
                     ),
                     tile_padding=ft.Padding.symmetric(horizontal=0, vertical=0),
-                    controls_padding=ft.Padding.only(top=4, bottom=4),
+                    controls_padding=ft.Padding.only(top=6, bottom=4),
+                    expanded_alignment=ft.Alignment(-1, 0),
                     expanded_cross_axis_alignment=ft.CrossAxisAlignment.START,
                     on_change=(
                         (lambda e, pid=plan.id: self._on_plan_expand_changed(e, pid))
                         if plan.id is not None
                         else None
                     ),
-                    controls=[
-                        ft.Column(controls=filas_cuotas, spacing=4),
-                        bulk_action,
-                    ],
+                    controls=tile_controls,
                 )
 
             self._planes_column.controls.append(
@@ -505,7 +624,11 @@ class PlanesView:
                                 ],
                             ),
                             ft.Container(height=10),
-                            _barra_progreso(pagadas, plan.numero_cuotas),
+                            _barra_progreso(
+                                pagadas,
+                                plan.numero_cuotas,
+                                has_overdue=bool(vencidas_sin_confirmar),
+                            ),
                             ft.Container(height=4),
                             cuotas_detail,
                             ft.Container(height=4),
@@ -518,7 +641,13 @@ class PlanesView:
                                         ),
                                         size=11,
                                         weight=ft.FontWeight.W_600,
-                                        color=_EMERALD,
+                                        color=(
+                                            _EMERALD
+                                            if plan.cuotas_restantes == 0
+                                            else _RUBY
+                                            if vencidas_sin_confirmar
+                                            else _GREY
+                                        ),
                                     ),
                                     (
                                         ft.Container(
@@ -575,6 +704,17 @@ class PlanesView:
             expanded_plans.add(purchase_id)
         else:
             expanded_plans.discard(purchase_id)
+
+    def _toggle_select_all_overdue(
+        self, purchase_id: int, overdue_numbers: set[int]
+    ) -> None:
+        seleccionadas = self._selected_cuotas.setdefault(purchase_id, set())
+        if overdue_numbers.issubset(seleccionadas):
+            seleccionadas.difference_update(overdue_numbers)
+        else:
+            seleccionadas.update(overdue_numbers)
+        self._render_planes()
+        self.page.update()
 
     def _on_cuota_selection_changed(
         self, event: ft.ControlEvent, purchase_id: int, numero_cuota: int
